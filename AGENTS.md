@@ -52,3 +52,28 @@ Check `git diff --check` and review the actual changed paths.
   before reporting availability to readers. Run `git fetch origin repov2` and
   `python scripts/audit_catalog.py` to compare both published indexes, check
   for duplicate packages or source IDs and verify that every APK is listed once.
+
+## Optional Android check
+
+Use this local check for WebView, covers and inline illustrations. It executes
+the selected extension APK. Review the source first and use an emulator for
+untrusted changes. The checker needs JDK 21, Android SDK 37, `adb` and a device
+running Android 9 or later. Set `ANDROID_HOME` to the SDK directory.
+
+```sh
+adb devices
+python scripts/check_sources.py jp/syosetu --assemble
+python tools/android-check/run.py jp/syosetu --serial emulator-5554 --query N0450GM --image
+```
+
+Replace the example serial with the selected device. Use `--query` for browse,
+search and reading, or `--path /n0450gm/` to open a known relative book key.
+Add `--flavor wuxiabox-en` for a shared module, `--browser` for an anonymous
+WebView, `--chapter 11` to select a chapter by number, or `--cover` to check
+the cover. The image checks fetch the image and validate its dimensions.
+
+The helper installs its own temporary test package. It refuses to replace
+an existing installation and removes its package after the test. It does
+not install the extension into IReader or share reader credentials. Keep the
+device connected through cleanup. Test the host script without a device with
+`python -B -m unittest discover -s tools/android-check`.

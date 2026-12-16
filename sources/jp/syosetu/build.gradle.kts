@@ -1,7 +1,7 @@
 listOf("jp").map { lang ->
     Extension(
         name = "Syosetu",
-        versionCode = 2,
+        versionCode = 3,
         libVersion = "2",
         lang = lang,
         description = "Syosetu - Japanese novel site",

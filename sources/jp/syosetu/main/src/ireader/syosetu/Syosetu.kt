@@ -92,20 +92,23 @@ internal object SyosetuParser {
         link?.let { pageParam.find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }
 
     fun list(doc: Document, page: Int): MangasPageInfo {
-        val novels = doc.select(".p-ranklist-item__detail, .searchkekka_box").mapNotNull { row ->
-            val link = row.selectFirst(".p-ranklist-item__title a, .novel_h a") ?: return@mapNotNull null
+        val novels = doc.select(".p-ranklist-item__detail, .searchkekka_box, .smpnovel_list").mapNotNull { row ->
+            // On mobile the title is a span and only the separate read button opens the work.
+            val mobile = row.hasClass("smpnovel_list")
+            val link = row.selectFirst(if (mobile) "a.read_button" else ".p-ranklist-item__title a, .novel_h a")
+                ?: return@mapNotNull null
             val key = path(link.attr("href"))
-            val title = link.text().trim()
+            val title = (if (mobile) row.selectFirst(".novel_h") else link)?.text().orEmpty().trim()
             if (!key.matches(workPath) || title.isBlank()) return@mapNotNull null
             MangaInfo(
                 key = key,
                 title = title,
                 cover = "https://sbo.syosetu.com${key}twitter.png",
                 author = row.selectFirst(".p-ranklist-item__author, a[href*=mypage.syosetu.com]")?.text().orEmpty(),
-                description = row.selectFirst(".p-ranklist-item__synopsis, .ex")?.text().orEmpty(),
+                description = row.selectFirst(".p-ranklist-item__synopsis, .ex, .smpnovel_ex")?.text().orEmpty(),
             )
         }.distinctBy { it.key }
-        val next = doc.select(".c-pager a, .pager a").any { pageOf(it) == page + 1 }
+        val next = doc.select(".c-pager a, .pager a, .page_bar a").any { pageOf(it) == page + 1 }
         return MangasPageInfo(novels, novels.isNotEmpty() && next)
     }
 
