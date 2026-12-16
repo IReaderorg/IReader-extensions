@@ -56,7 +56,7 @@ listOf(
     ),
     Extension(
         name = "FanMTL",
-        versionCode = 2,
+        versionCode = 3,
         libVersion = "2",
         lang = "en",
         description = "",

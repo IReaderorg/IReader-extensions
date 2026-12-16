@@ -287,7 +287,7 @@ listOf(
     ),
     Extension(
         name = "BoxNovel",
-        versionCode = 1,
+        versionCode = 2,
         libVersion = "2",
         lang = "en",
         description = "",

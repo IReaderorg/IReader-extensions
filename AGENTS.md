@@ -49,4 +49,6 @@ Check `git diff --check` and review the actual changed paths.
 - Report what passed, what required a browser and what remains unverified.
   When authorized to merge, review the diff and checks for the current PR head.
   Verify the publish job and the corresponding APK and index entry on `repov2`
-  before reporting availability to readers.
+  before reporting availability to readers. Run `git fetch origin repov2` and
+  `python scripts/audit_catalog.py` to compare both published indexes, check
+  for duplicate packages or source IDs and verify that every APK is listed once.
