@@ -1,10 +1,10 @@
 listOf("en").map { lang ->
     Extension(
         name = "Novelbuddy",
-        versionCode = 11,
+        versionCode = 12,
         libVersion = "2",
         lang = lang,
-        description = "Read novels from NovelBuddy.io",
+        description = "Read novels from NovelBuddy.me",
         nsfw = false,
         icon = DEFAULT_ICON,
         assetsDir = "en/novelbuddy/main/assets",
