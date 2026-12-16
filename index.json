@@ -12,42 +12,6 @@
     "sourceDir": "main"
   },
   {
-    "pkg": "ireader.indowebnovel.in",
-    "apk": "ireader-in-indowebnovel-v2.2.apk",
-    "name": "IndoWebNovel",
-    "id": 971142529064073327,
-    "lang": "in",
-    "code": 2,
-    "version": "2.2",
-    "description": "",
-    "nsfw": false,
-    "sourceDir": "main"
-  },
-  {
-    "pkg": "ireader.kakuyomu.jp",
-    "apk": "ireader-jp-kakuyomu-v2.2.apk",
-    "name": "Kakuyomu",
-    "id": 1867775413125979803,
-    "lang": "jp",
-    "code": 2,
-    "version": "2.2",
-    "description": "Kakuyomu - Japanese novel site",
-    "nsfw": false,
-    "sourceDir": "main"
-  },
-  {
-    "pkg": "ireader.lnmakineceviri.tu",
-    "apk": "ireader-tu-lnmakineceviri-v2.1.apk",
-    "name": "LnMakineCeviri",
-    "id": 3506103318696633667,
-    "lang": "tu",
-    "code": 1,
-    "version": "2.1",
-    "description": "T\u00fcrk\u00e7e Novel Oku Makine \u00c7eviri",
-    "nsfw": true,
-    "sourceDir": "lnmakineceviri"
-  },
-  {
     "pkg": "ireader.noveldeglace.fr",
     "apk": "ireader-fr-noveldeglace-v2.2.apk",
     "name": "NovelDeGlace",
@@ -55,6 +19,43 @@
     "lang": "fr",
     "code": 2,
     "version": "2.2",
+    "description": "",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
+    "pkg": "ireader.novelonline.en",
+    "apk": "ireader-en-novelonline-v2.2.apk",
+    "name": "NovelOnline",
+    "id": 8534783734268209516,
+    "lang": "en",
+    "code": 2,
+    "version": "2.2",
+    "description": "Novel source based on novelsonline.net",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
+    "pkg": "ireader.novelshub.en",
+    "apk": "ireader-en-novelshub-v2.2.apk",
+    "name": "Novelshub",
+    "id": 7287878848577420054,
+    "lang": "en",
+    "code": 2,
+    "version": "2.2",
+    "description": "Read novels from Novelshub (NovelDex)",
+    "nsfw": true,
+    "sourceDir": "main",
+    "assetsDir": "en/novelshub/main/assets"
+  },
+  {
+    "pkg": "ireader.novelsonline.en",
+    "apk": "ireader-en-novelsonline-v2.1.apk",
+    "name": "NovelsOnline",
+    "id": 3828938891924570401,
+    "lang": "en",
+    "code": 1,
+    "version": "2.1",
     "description": "",
     "nsfw": false,
     "sourceDir": "main"
@@ -170,28 +171,16 @@
     "sourceDir": "main"
   },
   {
-    "pkg": "ireader.syosetu.jp",
-    "apk": "ireader-jp-syosetu-v2.2.apk",
-    "name": "Syosetu",
-    "id": 1623191477460641191,
-    "lang": "jp",
-    "code": 2,
-    "version": "2.2",
-    "description": "Syosetu - Japanese novel site",
-    "nsfw": false,
-    "sourceDir": "main"
-  },
-  {
-    "pkg": "ireader.turkcenoveloku.tu",
-    "apk": "ireader-tu-turkcenoveloku-v2.1.apk",
-    "name": "TurkceNovelOku",
-    "id": 6453212616850156491,
-    "lang": "tu",
+    "pkg": "ireader.wattpad.en",
+    "apk": "ireader-en-wattpad-v2.1.apk",
+    "name": "Wattpad",
+    "id": 4553407678232489809,
+    "lang": "en",
     "code": 1,
     "version": "2.1",
-    "description": "T\u00fcrk\u00e7e Novel Oku",
-    "nsfw": true,
-    "sourceDir": "turkcenoveloku"
+    "description": "Browse free public stories and read their chapters on Wattpad",
+    "nsfw": false,
+    "sourceDir": "main"
   },
   {
     "pkg": "ireader.webnovel.en",
@@ -589,6 +578,18 @@
     "assetsDir": "multisrc/madara/hizomanga/assets"
   },
   {
+    "pkg": "ireader.indowebnovel.in",
+    "apk": "ireader-in-indowebnovel-v2.2.apk",
+    "name": "IndoWebNovel",
+    "id": 971142529064073327,
+    "lang": "in",
+    "code": 2,
+    "version": "2.2",
+    "description": "",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
     "pkg": "ireader.isekaiscan.en",
     "apk": "ireader-en-isekaiscan-v2.1.apk",
     "name": "IsekaiScan",
@@ -637,6 +638,18 @@
     "sourceDir": "main"
   },
   {
+    "pkg": "ireader.kakuyomu.jp",
+    "apk": "ireader-jp-kakuyomu-v2.2.apk",
+    "name": "Kakuyomu",
+    "id": 1867775413125979803,
+    "lang": "jp",
+    "code": 2,
+    "version": "2.2",
+    "description": "Kakuyomu - Japanese novel site",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
     "pkg": "ireader.kingmanga.en",
     "apk": "ireader-en-kingmanga-v2.1.apk",
     "name": "KingManga",
@@ -672,6 +685,18 @@
     "nsfw": false,
     "sourceDir": "lightnovelheaven",
     "assetsDir": "multisrc/madara/lightnovelheaven/assets"
+  },
+  {
+    "pkg": "ireader.lnmakineceviri.tu",
+    "apk": "ireader-tu-lnmakineceviri-v2.1.apk",
+    "name": "LnMakineCeviri",
+    "id": 3506103318696633667,
+    "lang": "tu",
+    "code": 1,
+    "version": "2.1",
+    "description": "T\u00fcrk\u00e7e Novel Oku Makine \u00c7eviri",
+    "nsfw": true,
+    "sourceDir": "lnmakineceviri"
   },
   {
     "pkg": "ireader.lnmtlfr.fr",
@@ -1238,6 +1263,18 @@
     "assetsDir": "multisrc/madara/sonicmtl/assets"
   },
   {
+    "pkg": "ireader.syosetu.jp",
+    "apk": "ireader-jp-syosetu-v2.2.apk",
+    "name": "Syosetu",
+    "id": 1623191477460641191,
+    "lang": "jp",
+    "code": 2,
+    "version": "2.2",
+    "description": "Syosetu - Japanese novel site",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
     "pkg": "ireader.toonily.en",
     "apk": "ireader-en-toonily-v2.1.apk",
     "name": "Toonily",
@@ -1297,6 +1334,18 @@
     "nsfw": false,
     "sourceDir": "turkcelightnovels",
     "assetsDir": "multisrc/madara/turkcelightnovels/assets"
+  },
+  {
+    "pkg": "ireader.turkcenoveloku.tu",
+    "apk": "ireader-tu-turkcenoveloku-v2.1.apk",
+    "name": "TurkceNovelOku",
+    "id": 6453212616850156491,
+    "lang": "tu",
+    "code": 1,
+    "version": "2.1",
+    "description": "T\u00fcrk\u00e7e Novel Oku",
+    "nsfw": true,
+    "sourceDir": "turkcenoveloku"
   },
   {
     "pkg": "ireader.uaranobeclub.uk",
@@ -1494,6 +1543,18 @@
     "code": 2,
     "version": "2.2",
     "description": "AzoraFly - \u0631\u0648\u0627\u064a\u0627\u062a \u0639\u0631\u0628\u064a\u0629 \u0645\u062a\u0631\u062c\u0645\u0629",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
+    "pkg": "ireader.brightnovels.en",
+    "apk": "ireader-en-brightnovels-v2.1.apk",
+    "name": "BrightNovels",
+    "id": 5063535590230494450,
+    "lang": "en",
+    "code": 1,
+    "version": "2.1",
+    "description": "English translations from Bright Novels",
     "nsfw": false,
     "sourceDir": "main"
   },
@@ -1825,6 +1886,30 @@
     "assetsDir": "en/gutenberg/main/assets"
   },
   {
+    "pkg": "ireader.internetarchive.en",
+    "apk": "ireader-en-internetarchive-v2.1.apk",
+    "name": "InternetArchive",
+    "id": 6705451448575376165,
+    "lang": "en",
+    "code": 1,
+    "version": "2.1",
+    "description": "Read unrestricted Gutenberg texts and publicly downloadable OCR from Internet Archive",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
+    "pkg": "ireader.kaystranslations.en",
+    "apk": "ireader-en-kaystranslations-v2.1.apk",
+    "name": "KaysTranslations",
+    "id": 6907172317408571137,
+    "lang": "en",
+    "code": 1,
+    "version": "2.1",
+    "description": "English translations and free chapters from Kay",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
     "pkg": "ireader.leafstudio.en",
     "apk": "ireader-en-leafstudio-v2.1.apk",
     "name": "LeafStudio",
@@ -1870,6 +1955,18 @@
     "code": 2,
     "version": "2.2",
     "description": "",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
+    "pkg": "ireader.lunox.en",
+    "apk": "ireader-en-lunox-v2.1.apk",
+    "name": "Lunox",
+    "id": 6459012212363382280,
+    "lang": "en",
+    "code": 1,
+    "version": "2.1",
+    "description": "Read free chapters from Lunox Novels",
     "nsfw": false,
     "sourceDir": "main"
   },
@@ -1937,12 +2034,12 @@
   },
   {
     "pkg": "ireader.novelfire.en",
-    "apk": "ireader-en-novelfire-v2.20.apk",
+    "apk": "ireader-en-novelfire-v2.21.apk",
     "name": "Novelfire",
     "id": 7165539527173321330,
     "lang": "en",
-    "code": 20,
-    "version": "2.20",
+    "code": 21,
+    "version": "2.21",
     "description": "Read novels from Novel Fire",
     "nsfw": false,
     "sourceDir": "main",
@@ -1989,43 +2086,6 @@
     "apk": "ireader-en-novelight-v2.1.apk",
     "name": "Novelight",
     "id": 4811723336535255643,
-    "lang": "en",
-    "code": 1,
-    "version": "2.1",
-    "description": "",
-    "nsfw": false,
-    "sourceDir": "main"
-  },
-  {
-    "pkg": "ireader.novelonline.en",
-    "apk": "ireader-en-novelonline-v2.2.apk",
-    "name": "NovelOnline",
-    "id": 8534783734268209516,
-    "lang": "en",
-    "code": 2,
-    "version": "2.2",
-    "description": "Novel source based on novelsonline.net",
-    "nsfw": false,
-    "sourceDir": "main"
-  },
-  {
-    "pkg": "ireader.novelshub.en",
-    "apk": "ireader-en-novelshub-v2.2.apk",
-    "name": "Novelshub",
-    "id": 7287878848577420054,
-    "lang": "en",
-    "code": 2,
-    "version": "2.2",
-    "description": "Read novels from Novelshub (NovelDex)",
-    "nsfw": true,
-    "sourceDir": "main",
-    "assetsDir": "en/novelshub/main/assets"
-  },
-  {
-    "pkg": "ireader.novelsonline.en",
-    "apk": "ireader-en-novelsonline-v2.1.apk",
-    "name": "NovelsOnline",
-    "id": 3828938891924570401,
     "lang": "en",
     "code": 1,
     "version": "2.1",
