@@ -1,7 +1,7 @@
 listOf("en").map { lang ->
   Extension(
     name = "Ranobes",
-    versionCode = 9,
+    versionCode = 10,
     libVersion = "2",
     lang = lang,
     description = "",

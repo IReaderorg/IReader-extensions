@@ -1,11 +1,13 @@
 package ireader.novelupdates
 
+import com.fleeksoft.ksoup.nodes.Document
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.http.Parameters
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
 import ireader.core.source.asJsoup
+import ireader.core.source.findInstance
 import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.Command
 import ireader.core.source.model.CommandList
@@ -52,7 +54,7 @@ abstract class NovelUpdates(private val deps: Dependencies) : SourceFactory(
                 linkAtt = "href",
                 coverSelector = "img",
                 coverAtt = "src",
-                nextPageSelector = "div > div.l-content > div.digg_pagination > a.next_page",
+                nextPageSelector = ".digg_pagination a.next_page",
             ),
             BaseExploreFetcher(
                 "Search",
@@ -63,7 +65,7 @@ abstract class NovelUpdates(private val deps: Dependencies) : SourceFactory(
                 linkAtt = "href",
                 coverSelector = "img",
                 coverAtt = "src",
-                nextPageSelector = "div > div.l-content > div.digg_pagination > a.next_page",
+                nextPageSelector = ".digg_pagination a.next_page",
                 type = SourceFactory.Type.Search
             ),
         )
@@ -86,17 +88,6 @@ abstract class NovelUpdates(private val deps: Dependencies) : SourceFactory(
             }
         )
 
-    override val chapterFetcher: Chapters
-        get() = SourceFactory.Chapters(
-            selector = "li.sp_li_chp",
-            nameSelector = "li",
-            linkSelector = "a:nth-child(2)",
-            linkAtt = "href",
-            onLink = {
-                "https:$it"
-            }
-        )
-
     override val contentFetcher: Content
         get() = SourceFactory.Content(
             pageTitleSelector = "h1,h2,h3,h4,h5,h6",
@@ -111,11 +102,19 @@ abstract class NovelUpdates(private val deps: Dependencies) : SourceFactory(
         manga: MangaInfo,
         commands: List<Command<*>>
     ): List<ChapterInfo> {
-        val html = client.get(requestBuilder(manga.key)).asJsoup()
+        val supplied = commands.findInstance<Command.Chapter.Fetch>()?.html
+        if (!supplied.isNullOrBlank()) {
+            // Use the links in the page the reader opened, including a signed-in release table.
+            return releases(supplied.asJsoup()).requireLinks()
+        }
+
+        val html = client.get(requestBuilder(getAbsoluteUrl(manga.key))).asJsoup()
+        val visible = releases(html)
         val bookId = html.select("#mypostid").attr("value")
+        if (bookId.isBlank() || html.selectFirst("li.sp_li_chp") != null) return visible.requireLinks()
 
         val chapterHtml = client.submitForm(
-            url = "https://www.novelupdates.com/wp-admin/admin-ajax.php",
+            url = "$baseUrl/wp-admin/admin-ajax.php",
             formParameters = Parameters.build {
                 append("action", "nd_getchapters")
                 append("mygrr", "0")
@@ -125,10 +124,39 @@ abstract class NovelUpdates(private val deps: Dependencies) : SourceFactory(
             headersBuilder()
         }.asJsoup()
 
-        val chapters = chaptersParse(
-            chapterHtml
-        )
+        return releases(chapterHtml).ifEmpty { visible }.requireLinks()
+    }
 
-        return chapters.reversed()
+    private fun List<ChapterInfo>.requireLinks(): List<ChapterInfo> {
+        check(isNotEmpty()) {
+            "NovelUpdates returned no release links. Open the series in WebView, sign in if needed, then fetch chapters."
+        }
+        return this
+    }
+
+    private fun releases(document: Document): List<ChapterInfo> {
+        val popup = document.select("li.sp_li_chp")
+        val rows = popup.ifEmpty { document.select("table#myTable tr") }
+        return rows.mapNotNull { row ->
+            val release = row.selectFirst("a.chp-release[href], a[href*=/extnu/]")
+                ?: if (row.hasClass("sp_li_chp")) {
+                    row.select("a[href]").lastOrNull { "/group/" !in it.attr("href") }
+                } else null
+            if (release == null) return@mapNotNull null
+            val href = release.attr("href").trim()
+            val key = when {
+                href.startsWith("//") -> "https:$href"
+                href.startsWith("/") -> "$baseUrl$href"
+                href.startsWith("https://") || href.startsWith("http://") -> href
+                else -> return@mapNotNull null
+            }
+            val title = release.text().trim().ifBlank { release.attr("title") }.ifBlank { row.text().trim() }
+            if (title.isBlank()) return@mapNotNull null
+            ChapterInfo(
+                key = key,
+                name = title,
+                scanlator = row.selectFirst("a[href*=/group/]")?.text().orEmpty(),
+            )
+        }.distinctBy { it.key }.asReversed()
     }
 }

@@ -1,10 +1,10 @@
 package ireader.noveldex.shared
 
+import com.fleeksoft.ksoup.Ksoup
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.encodeURLParameter
-import ireader.core.log.Log
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
 import ireader.core.source.findInstance
@@ -392,32 +392,48 @@ abstract class NovelDexReader(private val deps: Dependencies) : SourceFactory(de
             return emptyList()
         }
 
-        return try {
-            val url = when {
-                chapter.key.startsWith("$baseUrl/series/") -> chapter.key
-                chapter.key.startsWith("https://novelshub.org/series/") ||
-                    chapter.key.startsWith("https://www.novelshub.org/series/") ->
-                    "$baseUrl/series/" + chapter.key.substringAfter("/series/")
-                chapter.key.startsWith("/series/") -> baseUrl + chapter.key
-                "://" in chapter.key -> return emptyList()
-                else -> "$baseUrl/series/novel/${chapter.key}"
-            }
-            val flight = client.get(
-                requestBuilder(url) {
-                    append(HttpHeaders.UserAgent, getUserAgent())
-                    append(HttpHeaders.CacheControl, "max-age=0")
-                    append("RSC", "1")
-                }
-            ).bodyAsText()
-
-            val html = decryptChapter(flight)
-                ?: extractPlainRsc(flight)
-                ?: return emptyList()
-            extractParagraphs(html).map { Text(it) }
-        } catch (e: Exception) {
-            Log.error { "NovelDex chapter fetch failed: ${e.message}" }
-            emptyList()
+        val url = when {
+            chapter.key.startsWith("$baseUrl/series/") -> chapter.key
+            chapter.key.startsWith("https://novelshub.org/series/") ||
+                chapter.key.startsWith("https://www.novelshub.org/series/") ->
+                "$baseUrl/series/" + chapter.key.substringAfter("/series/")
+            chapter.key.startsWith("/series/") -> baseUrl + chapter.key
+            "://" in chapter.key -> return emptyList()
+            else -> "$baseUrl/series/novel/${chapter.key}"
         }
+        val captured = commands.findInstance<Command.Content.Fetch>()?.html
+        if (!captured.isNullOrBlank()) {
+            val number = url.substringBefore('?').substringBefore('#').trimEnd('/')
+                .substringAfterLast("/chapter/", "").toDoubleOrNull() ?: return emptyList()
+            val document = Ksoup.parse(captured, url)
+            val canonical = document.selectFirst("link[rel=canonical]")?.attr("href").orEmpty()
+            if (canonical.isNotBlank() && canonical.substringBefore('?').trimEnd('/').substringAfter("/series/") !=
+                url.substringBefore('?').substringBefore('#').trimEnd('/').substringAfter("/series/")
+            ) return emptyList()
+            // The scrolling reader may also contain its neighbouring chapters.
+            val section = document.select("article [data-chapter-number]").firstOrNull {
+                it.attr("data-chapter-number").toDoubleOrNull() == number
+            } ?: return emptyList()
+            return section.select("[data-reader-prose]").mapNotNull { paragraph ->
+                paragraph.text().trim().takeIf { it.isNotBlank() }?.let(::Text)
+            }
+        }
+
+        val response = client.get(
+            requestBuilder(url) {
+                append(HttpHeaders.UserAgent, getUserAgent())
+                append(HttpHeaders.CacheControl, "max-age=0")
+                append("RSC", "1")
+            }
+        )
+        check(response.status.value in 200..299) {
+            "$name returned HTTP ${response.status.value}. Open the public chapter in WebView and fetch it after it loads."
+        }
+        val flight = response.bodyAsText()
+        val html = decryptChapter(flight)
+            ?: extractPlainRsc(flight)
+            ?: return emptyList()
+        return extractParagraphs(html).map { Text(it) }
     }
 
     /**

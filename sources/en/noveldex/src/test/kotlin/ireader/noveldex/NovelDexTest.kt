@@ -1,6 +1,9 @@
 package ireader.noveldex
 
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import ireader.core.source.model.ChapterInfo
+import ireader.core.source.model.Command
 import ireader.core.source.model.Filter
 import ireader.core.source.model.Text
 import ireader.test.withSource
@@ -10,6 +13,41 @@ import org.junit.Test
 import tachiyomix.extension.Extension
 
 class NovelDexTest {
+    @Test
+    fun capturedChapterUsesOnlyTheRequestedPublicSection() = withSource(::Extension, {
+        error("Captured pages must not make a network request")
+    }) { source ->
+        val chapter = ChapterInfo(key = "https://noveldex.io/series/novel/one/chapter/2", name = "Two")
+        val reader = """
+            <link rel="canonical" href="${chapter.key}">
+            <article data-reader-flow>
+              <section data-chapter-number="1"><div data-reader-prose><p>Previous</p></div></section>
+              <section data-chapter-number="2">
+                <h1>Heading</h1>
+                <div data-reader-prose><p>First <em>line</em>.</p></div>
+                <div data-reader-prose></div>
+                <div data-reader-prose><p>Second.</p></div>
+                <footer><p>Subscribe</p></footer>
+              </section>
+            </article>
+        """.trimIndent()
+        val commands = listOf(Command.Content.Fetch(html = reader))
+        assertEquals(listOf(Text("First line."), Text("Second.")), source.getPageList(chapter, commands))
+        assertTrue(source.getPageList(chapter.copy(scanlator = "paid"), commands).isEmpty())
+        assertTrue(source.getPageList(chapter.copy(key = chapter.key.replace("/one/", "/other/")), commands).isEmpty())
+        val challenge = Command.Content.Fetch(html = "<p>Verify this browser</p>")
+        assertTrue(source.getPageList(chapter, listOf(challenge)).isEmpty())
+    }
+
+    @Test
+    fun blockedChapterReportsTheHttpStatus() = withSource(::Extension, {
+        respond("Request denied", HttpStatusCode.Forbidden)
+    }) { source ->
+        val chapter = ChapterInfo(key = "https://noveldex.io/series/novel/one/chapter/3", name = "Three")
+        val failure = runCatching { source.getPageList(chapter, emptyList()) }.exceptionOrNull()
+        assertTrue(failure?.message.orEmpty().contains("403"))
+    }
+
     @Test
     fun catalogueSearchDetailsAndFreeChapters() {
         val series = """{"slug":"one","title":"A Tale","author":"A. Writer","status":"ONGOING","type":"WEB_NOVEL"}"""
