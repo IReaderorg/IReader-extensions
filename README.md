@@ -38,6 +38,11 @@ Run parser and website checks locally. Pull requests build APKs and generate
 the repository for affected source modules. Shared build changes and releases
 on master build the full catalog. Website availability never gates a merge.
 
+For a device-only issue, follow the [Android check](AGENTS.md#optional-android-check)
+to test one trusted APK in an isolated app with optional WebView and image checks.
+After a release, run `git fetch origin repov2` and `python scripts/audit_catalog.py`
+to verify the published indexes and APK list.
+
 ### Creating a New Source
 
 ```bash

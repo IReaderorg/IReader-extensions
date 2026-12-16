@@ -50,6 +50,33 @@ class SyosetuTest {
     }
 
     @Test
+    fun mobileSearchGetsTheTitleAndWorkLinkFromSeparateElements() {
+        val doc = Ksoup.parse(
+            """
+            <div class="smpnovel_list">
+              <div class="accordion_head">
+                <span class="novel_h">Mobile title</span>
+                <a href="https://ncode.syosetu.com/novelview/infotop/ncode/n0450gm/">作品情報</a>
+              </div>
+              <div class="hide">
+                <div class="smpnovel_ex">Synopsis</div>
+                <a class="read_button" href="https://ncode.syosetu.com/n0450gm/">この作品を読む</a>
+              </div>
+            </div>
+            <div class="smpnovel_list"><a class="read_button" href="/n1234ab/">Read</a></div>
+            <div class="page_bar"><a class="nextlink" href="/search.php?word=X&amp;p=2">次</a></div>
+            """
+        )
+        val page = SyosetuParser.list(doc, 1)
+        val result = page.mangas.single()
+        assertEquals("/n0450gm/", result.key)
+        assertEquals("Mobile title", result.title)
+        assertEquals("Synopsis", result.description)
+        assertTrue(page.hasNextPage)
+        assertFalse(SyosetuParser.list(doc, 2).hasNextPage)
+    }
+
+    @Test
     fun detailsUseWorkMetadataInsteadOfTheLoginNotice() {
         val doc = Ksoup.parse(
             """
