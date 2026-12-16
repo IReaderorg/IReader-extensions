@@ -40,6 +40,19 @@ import tachiyomix.annotations.GenerateTests
 import tachiyomix.annotations.TestExpectations
 import tachiyomix.annotations.TestFixture
 
+// The detail page shows eight recent chapters. A WebView capture of that preview
+// must still use the site's chapter-list request.
+internal fun hasRiwyatChapterList(document: Document): Boolean =
+    document.select("li.wp-manga-chapter").any { it.closest(".nhv-novel-recent") == null }
+
+private val riwyatNumber = Regex("""^الفصل\s+(\d+(?:\.\d+)?)""")
+
+internal fun orderedRiwyatChapters(chapters: List<ChapterInfo>): List<ChapterInfo> =
+    chapters.distinctBy { it.key }.map { chapter ->
+        val number = riwyatNumber.find(chapter.name)?.groupValues?.get(1)?.toFloatOrNull()
+        if (number == null) chapter else chapter.copy(number = number)
+    }.sortedBy { it.number }
+
 @Extension
 @GenerateTests(
     unitTests = true,
@@ -307,14 +320,15 @@ abstract class Riwyat(private val deps: Dependencies) : SourceFactory(
         manga: MangaInfo,
         commands: List<Command<*>>
     ): List<ChapterInfo> {
-        commands.findInstance<Command.Chapter.Fetch>()?.let { cmd ->
-            if (cmd.html.isNotBlank()) {
-                val chapters = chaptersParse(cmd.html.asJsoup())
-                return chapters.sortedBy { it.number }
-            }
+        val captured = commands.findInstance<Command.Chapter.Fetch>()?.html
+            ?.takeIf { it.isNotBlank() }?.asJsoup()
+        if (captured != null && hasRiwyatChapterList(captured)) {
+            val chapters = chaptersParse(captured)
+            if (chapters.isNotEmpty()) return orderedRiwyatChapters(chapters)
         }
 
-        val detailDoc = client.get(requestBuilder(manga.key)).asJsoup()
+        val detailDoc = captured?.takeIf { extractChaptersNonce(it) != null && extractPostId(it) != null }
+            ?: client.get(requestBuilder(manga.key)).asJsoup()
 
         val nonce = extractChaptersNonce(detailDoc)
         val postId = extractPostId(detailDoc)
@@ -323,18 +337,13 @@ abstract class Riwyat(private val deps: Dependencies) : SourceFactory(
             try {
                 val ajaxChapters = fetchChaptersViaAjax(postId, nonce)
                 if (ajaxChapters.isNotEmpty()) {
-                    return ajaxChapters.sortedBy { it.number }
+                    return orderedRiwyatChapters(ajaxChapters)
                 }
             } catch (e: Exception) {
             }
         }
 
-        val staticChapters = chaptersParse(detailDoc)
-        if (staticChapters.isNotEmpty()) {
-            return staticChapters.sortedBy { it.number }
-        }
-
-        return emptyList()
+        return orderedRiwyatChapters(chaptersParse(detailDoc))
     }
 
     private fun extractChaptersNonce(doc: Document): String? {
@@ -415,16 +424,10 @@ abstract class Riwyat(private val deps: Dependencies) : SourceFactory(
         if (!firstHasMore || total <= perPage) return@withContext allChapters
 
         val maxPage = (total + perPage - 1) / perPage
-        val deferred = (2..maxPage).map { page ->
-            async { fetchPage(page) }
+        for (pages in (2..maxPage).chunked(4)) {
+            val deferred = pages.map { page -> async { fetchPage(page) } }
+            allChapters.addAll(deferred.awaitAll().flatten())
         }
-
-        allChapters.addAll(deferred.awaitAll().flatten())
         return@withContext allChapters
-    }
-
-    private fun extractChapterNumberFromUrl(url: String): Float {
-        val match = Regex("""/(\d+)/?$""").find(url)
-        return match?.groupValues?.get(1)?.toFloatOrNull() ?: -1f
     }
 }

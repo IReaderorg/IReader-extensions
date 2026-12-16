@@ -1,7 +1,7 @@
 listOf("ar").map { lang ->
     Extension(
         name = "KolNovel",
-        versionCode = 5,
+        versionCode = 6,
         libVersion = "2",
         lang = lang,
         description = "ملوك الروايات - روايات عربية مترجمة",

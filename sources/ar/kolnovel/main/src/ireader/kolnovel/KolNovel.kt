@@ -2,6 +2,7 @@ package ireader.kolnovel
 
 import com.fleeksoft.ksoup.Ksoup
 import com.fleeksoft.ksoup.nodes.Document
+import com.fleeksoft.ksoup.nodes.Element
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.HttpHeaders
@@ -35,6 +36,22 @@ import tachiyomix.annotations.AutoSourceId
 import tachiyomix.annotations.GenerateTests
 import tachiyomix.annotations.TestFixture
 import tachiyomix.annotations.TestExpectations
+
+private fun Element.kolNovelImageUrl(): String =
+    sequenceOf("data-src", "data-lazy-src", "src")
+        .map { absUrl(it) }
+        .firstOrNull { it.startsWith("https://") || it.startsWith("http://") }
+        .orEmpty()
+
+internal fun kolNovelCover(doc: Document, existingCover: String): String {
+    // The dossier's og:image is the site logo. Prefer the book artwork, then the archive card.
+    val image = doc.selectFirst(
+        ".kol-series-dossier__cover img, .kol-series-editorial__cover img, .summary_image img"
+    )
+    return image?.kolNovelImageUrl().orEmpty()
+        .ifBlank { existingCover }
+        .ifBlank { doc.selectFirst("meta[property=og:image]")?.absUrl("content").orEmpty() }
+}
 
 @Extension
 @AutoSourceId(seed = "KolNovel")
@@ -113,7 +130,7 @@ abstract class KolNovel(private val deps: Dependencies) : SourceFactory(deps = d
     }
 
     private fun parseMangaList(body: String, page: Int): MangasPageInfo {
-        val doc = Ksoup.parse(body)
+        val doc = Ksoup.parse(body, baseUrl)
         val mangaList = mutableListOf<MangaInfo>()
 
         // New "starless" theme: archive rows on /series/ and search results use a different card.
@@ -129,9 +146,9 @@ abstract class KolNovel(private val deps: Dependencies) : SourceFactory(deps = d
 
                 val cover = card.selectFirst(
                     ".kol-series-archive__cover img, .kol-search__cover img, .mdthumb img, img"
-                )?.attr("src")?.trim().orEmpty()
+                )?.kolNovelImageUrl().orEmpty()
 
-                mangaList.add(MangaInfo(key = key, title = title, cover = absoluteUrl(cover)))
+                mangaList.add(MangaInfo(key = key, title = title, cover = cover))
             }
 
         if (mangaList.isEmpty()) {
@@ -140,8 +157,8 @@ abstract class KolNovel(private val deps: Dependencies) : SourceFactory(deps = d
                 if (title.isBlank()) return@mapNotNull null
                 val key = seriesKey(el.attr("href")) ?: return@mapNotNull null
                 val cover = el.closest("article, .post, .novel-item, .card")?.selectFirst("img")
-                    ?.attr("src")?.trim().orEmpty()
-                MangaInfo(key = key, title = title, cover = absoluteUrl(cover))
+                    ?.kolNovelImageUrl().orEmpty()
+                MangaInfo(key = key, title = title, cover = cover)
             }.forEach { mangaList.add(it) }
         }
 
@@ -188,35 +205,31 @@ abstract class KolNovel(private val deps: Dependencies) : SourceFactory(deps = d
     }
 
     private fun parseDetailsFromHtml(html: String, manga: MangaInfo): MangaInfo {
-        val doc = Ksoup.parse(html)
+        val doc = Ksoup.parse(html, manga.key)
         val scrapedTitle = doc.selectFirst(
-            "h1.kol-series-editorial__title, .post-title h1, h1[itemprop=name], h1"
+            "h1.kol-series-dossier__title, h1.kol-series-editorial__title, .post-title h1, h1[itemprop=name], h1"
         )?.text()?.trim()
         val title = if (!scrapedTitle.isNullOrBlank() && !scrapedTitle.contains("Loading", ignoreCase = true)) {
             scrapedTitle
         } else {
             manga.title
         }
-        val cover = doc.selectFirst(
-            ".kol-series-editorial__cover img, .summary_image img, meta[property=og:image]"
-        )?.let { el ->
-            if (el.tagName().equals("meta", ignoreCase = true)) el.attr("content") else el.attr("src")
-        }?.trim()?.takeIf { it.isNotBlank() } ?: manga.cover
+        val cover = kolNovelCover(doc, manga.cover)
 
         val description = doc.selectFirst(
-            ".kol-series-editorial__prose[itemprop=description], .kol-series-editorial__prose, .summary__content, .description-summary"
+            ".kol-series-dossier__prose, .kol-series-editorial__prose, .summary__content, .description-summary"
         )?.text()?.trim().orEmpty()
 
         val author = doc.selectFirst(
-            ".kol-series-editorial__byline a, .author a, .summary-content .author"
+            ".kol-series-dossier__byline a, .kol-series-editorial__byline a, .author a, .summary-content .author"
         )?.text()?.trim().orEmpty()
 
         val genres = doc.select(
-            ".kol-series-editorial__genres a, .genres-content a, .wp-manga-genres a"
+            ".kol-series-dossier__genres a, .kol-series-editorial__genres a, .genres-content a, .wp-manga-genres a"
         ).map { it.text().trim() }.filter { it.isNotBlank() }
 
         val status = doc.selectFirst(
-            ".kol-series-editorial__quick-fact--status dd, .post-status .summary-content"
+            ".kol-series-dossier__ledger-status dd, .kol-series-editorial__quick-fact--status dd, .post-status .summary-content"
         )?.text()?.trim().orEmpty()
 
         return manga.copy(
