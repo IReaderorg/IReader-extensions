@@ -1391,13 +1391,13 @@
   },
   {
     "pkg": "ireader.archiveofourown.en",
-    "apk": "ireader-en-archiveofourown-v2.1.apk",
+    "apk": "ireader-en-archiveofourown-v2.8.apk",
     "name": "ArchiveOfOurOwn",
     "id": 4202601623907093252,
     "lang": "en",
-    "code": 1,
-    "version": "2.1",
-    "description": "Archive Of Our Own (AO3) - Fanfiction archive",
+    "code": 8,
+    "version": "2.8",
+    "description": "Archive Of Our Own (AO3) - fanfiction archive with search filters",
     "nsfw": true,
     "sourceDir": "main"
   },
