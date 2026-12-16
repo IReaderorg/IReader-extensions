@@ -1,7 +1,7 @@
 listOf("en").map { lang ->
     Extension(
         name = "Novelshub",
-        versionCode = 1,
+        versionCode = 2,
         libVersion = "2",
         lang = lang,
         description = "Read novels from Novelshub (NovelDex)",
@@ -10,3 +10,8 @@ listOf("en").map { lang ->
         assetsDir = "en/novelshub/main/assets",
     )
 }.also(::register)
+
+// Existing Novelshub libraries keep the old source ID after the site migration.
+extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
+    sourceSets.getByName("main").java.srcDir("../noveldex/main/src/ireader/noveldex/shared")
+}
