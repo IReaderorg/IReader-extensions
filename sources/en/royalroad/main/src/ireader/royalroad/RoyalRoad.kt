@@ -1,20 +1,28 @@
 package ireader.royalroad
 
-import io.ktor.client.HttpClient
-import ireader.core.log.Log
+import com.fleeksoft.ksoup.Ksoup
+import com.fleeksoft.ksoup.nodes.Element
+import com.fleeksoft.ksoup.nodes.Node
+import com.fleeksoft.ksoup.nodes.TextNode
+import io.ktor.client.request.get
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.isSuccess
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
+import ireader.core.source.asJsoup
+import ireader.core.source.findInstance
+import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.Command
 import ireader.core.source.model.CommandList
 import ireader.core.source.model.Filter
 import ireader.core.source.model.FilterList
-import ireader.core.source.model.MangaInfo
-import com.fleeksoft.ksoup.nodes.Document
+import ireader.core.source.model.ImageUrl
+import ireader.core.source.model.Page
+import ireader.core.source.model.Text
 import tachiyomix.annotations.Extension
 
-
 @Extension
-abstract class RoyalRoad(private val deps: Dependencies) : SourceFactory(
+abstract class RoyalRoad(deps: Dependencies) : SourceFactory(
     deps = deps,
 ) {
 
@@ -39,61 +47,36 @@ abstract class RoyalRoad(private val deps: Dependencies) : SourceFactory(
         )
     }
 
-    fun fetcherCreator(name:String, endpoint:String) :BaseExploreFetcher{
-        return BaseExploreFetcher(
-            name,
-            endpoint = "/fictions/$endpoint?page={page}",
-            selector = ".fiction-list-item",
-            nameSelector = ".fiction-title a",
-            coverSelector = "img",
-            coverAtt = "src",
-            linkSelector = ".fiction-title a",
-            linkAtt = "href",
-            addBaseUrlToLink = true,
-            maxPage = 2000,
-        )
-    }
-    fun search() :BaseExploreFetcher{
-        return BaseExploreFetcher(
-            "Search",
-            endpoint = "/fictions/search?page={page}}&title={query}",
-            selector = ".fiction-list-item",
-            nameSelector = ".fiction-title a",
-            coverSelector = "img",
-            coverAtt = "src",
-            linkSelector = ".fiction-title a",
-            linkAtt = "href",
-            addBaseUrlToLink = true,
-            maxPage = 2000,
-            type = SourceFactory.Type.Search
-        )
-    }
+    private fun listing(name: String, path: String) = BaseExploreFetcher(
+        name,
+        endpoint = "/fictions/$path?page={page}",
+        selector = ".fiction-list-item",
+        nameSelector = ".fiction-title a",
+        coverSelector = "img",
+        coverAtt = "src",
+        linkSelector = ".fiction-title a",
+        linkAtt = "href",
+        addBaseUrlToLink = true,
+        maxPage = 2000,
+    )
+
     override val exploreFetchers: List<BaseExploreFetcher>
         get() = listOf(
-            fetcherCreator("Last Update","latest-updates"),
-            fetcherCreator("Trending","trending"),
-            fetcherCreator("Best Rated","best-rated"),
-            fetcherCreator("Popular","active-popular"),
-            fetcherCreator("Complete","complete"),
-            fetcherCreator("Complete","complete"),
-            fetcherCreator("Weekly Popular","weekly-popular"),
-            fetcherCreator("New Releases","new-releases"),
-            fetcherCreator("New Releases","new-releases"),
-            fetcherCreator("Rising Stars","rising-stars"),
-            fetcherCreator("Writathon","writathon"),
-            search()
-
+            listing("Last Update", "latest-updates"),
+            listing("Trending", "trending"),
+            listing("Best Rated", "best-rated"),
+            listing("Popular", "active-popular"),
+            listing("Complete", "complete"),
+            listing("Weekly Popular", "weekly-popular"),
+            listing("New Releases", "new-releases"),
+            listing("Rising Stars", "rising-stars"),
+            listing("Writathon", "writathon"),
+            listing("Search", "search").copy(
+                endpoint = "/fictions/search?page={page}&title={query}",
+                type = Type.Search,
+                onQuery = { it.encodeURLParameter() },
+            ),
         )
-
-    override suspend fun getListRequest(
-        baseExploreFetcher: BaseExploreFetcher,
-        page: Int,
-        query: String
-    ): Document {
-        val re=  super.getListRequest(baseExploreFetcher, page, query)
-        Log.error { re.html() }
-        return re
-    }
 
     override val detailFetcher: Detail
         get() = SourceFactory.Detail(
@@ -115,8 +98,57 @@ abstract class RoyalRoad(private val deps: Dependencies) : SourceFactory(
             addBaseUrlToLink = true,
         )
 
-    override val contentFetcher: Content
-        get() = SourceFactory.Content(
-            pageContentSelector = ".chapter-content p",
-        )
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val supplied = commands.findInstance<Command.Content.Fetch>()?.html
+        val doc = if (supplied.isNullOrBlank()) {
+            val response = client.get(requestBuilder(chapter.key))
+            check(response.status.isSuccess()) { "Royal Road returned HTTP ${response.status.value}" }
+            response.asJsoup()
+        } else {
+            Ksoup.parse(supplied)
+        }
+        val body = doc.selectFirst(".chapter-content") ?: return emptyList()
+        body.setBaseUri(chapter.key)
+        return chapterPages(body)
+    }
 }
+
+// Walk the original order so a picture inside a paragraph stays between the surrounding lines.
+private fun chapterPages(body: Element): List<Page> {
+    val pages = mutableListOf<Page>()
+    val line = StringBuilder()
+    fun flush() {
+        val text = line.toString().trim()
+        if (text.isNotBlank()) pages.add(Text(text))
+        line.clear()
+    }
+    fun visit(node: Node) {
+        when (node) {
+            is TextNode -> line.append(node.text())
+            is Element -> when (node.tagName()) {
+                "script", "style", "noscript", "button", "ins", "iframe" -> Unit
+                "br" -> flush()
+                "img" -> {
+                    val attr = if (node.attr("data-src").isNotBlank()) "data-src" else "src"
+                    if (node.attr(attr).isBlank()) return
+                    val url = node.absUrl(attr)
+                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                        flush()
+                        pages.add(ImageUrl(url))
+                    }
+                }
+                else -> {
+                    val block = node.tagName() in blockTags
+                    if (block) flush()
+                    node.childNodes().forEach(::visit)
+                    if (block) flush()
+                }
+            }
+        }
+    }
+    visit(body)
+    flush()
+    return pages
+}
+
+private val blockTags = setOf("p", "div", "figure", "li", "blockquote")
