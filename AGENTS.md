@@ -41,6 +41,9 @@ Check `git diff --check` and review the actual changed paths.
 - `python scripts/check_sources.py --all` runs the fixture suites locally.
   Test reports are under each module's
   `build/test-results`. A build alone cannot confirm a parser works.
+- For changes to extension code generation, run `python scripts/tests/verify_incremental.py`.
+  It checks that editing only a helper preserves the generated entry point
+  in an isolated copy of a module.
 - `python scripts/check_sources.py en/noveldex --live --query "Legendary Hero"`
   makes anonymous requests using the compiled source. It reads the first matching
   book and its first accessible chapter. For a multi-source family, add

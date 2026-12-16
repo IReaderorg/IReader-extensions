@@ -338,8 +338,10 @@ class ExtensionProcessor(
                 fileSpecBuilder.addImport("ireader.core.source", "SourceFactory")
             }
 
+            // Each variant has one entry point selected from all @Extension candidates.
+            // A helper-only edit must make KSP revisit the unchanged annotated source.
             fileSpecBuilder.build()
-                .writeTo(codeGenerator, Dependencies(false, classDeclaration.containingFile!!))
+                .writeTo(codeGenerator, Dependencies(aggregating = true, classDeclaration.containingFile!!))
         }
 
         /**
