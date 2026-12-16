@@ -1,8 +1,11 @@
 package ireader.syosetu
 
-import io.ktor.client.request.*
-import io.ktor.client.statement.*
-import io.ktor.http.*
+import com.fleeksoft.ksoup.nodes.Document
+import com.fleeksoft.ksoup.nodes.Element
+import com.fleeksoft.ksoup.nodes.Node
+import com.fleeksoft.ksoup.nodes.TextNode
+import io.ktor.client.request.get
+import io.ktor.http.encodeURLParameter
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
 import ireader.core.source.asJsoup
@@ -10,25 +13,21 @@ import ireader.core.source.findInstance
 import ireader.core.source.model.*
 import tachiyomix.annotations.Extension
 
+private const val CATALOG = "https://yomou.syosetu.com"
+private const val NOVELS = "https://ncode.syosetu.com"
+
 @Extension
-abstract class Syosetu(private val deps: Dependencies) : SourceFactory(deps = deps) {
+abstract class Syosetu(deps: Dependencies) : SourceFactory(deps = deps) {
 
     override val lang: String get() = "jp"
-    override val baseUrl: String get() = "https://yomou.syosetu.com"
-    private val novelPrefix: String get() = "https://ncode.syosetu.com"
+    override val baseUrl: String get() = NOVELS
     override val id: Long get() = 89L
     override val name: String get() = "Syosetu"
 
     override fun getFilters(): FilterList = listOf(
         Filter.Title(),
-        Filter.Sort(
-            "Ranked by",
-            arrayOf("日間", "週間", "月間", "四半期", "年間", "累計")
-        ),
-        Filter.Select(
-            "Modifier",
-            arrayOf("すべて", "連載中", "完結済", "短編")
-        ),
+        Filter.Sort("Ranked by", arrayOf("日間", "週間", "月間", "四半期", "年間", "累計")),
+        Filter.Select("Modifier", arrayOf("すべて", "連載中", "完結済", "短編")),
     )
 
     override fun getCommands(): CommandList = listOf(
@@ -37,222 +36,173 @@ abstract class Syosetu(private val deps: Dependencies) : SourceFactory(deps = de
         Command.Content.Fetch(),
     )
 
-    private val rankingValues = arrayOf("daily", "weekly", "monthly", "quarter", "yearly", "total")
-    private val modifierValues = arrayOf("total", "r", "er", "t")
+    private class Ranking : Listing("Popular")
 
-    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo {
-        val url = "$baseUrl/rank/list/type/total_total/?p=$page"
-        val document = client.get(requestBuilder(url)).asJsoup()
-        return parseNovelList(document)
-    }
+    override fun getListings(): List<Listing> = listOf(Ranking())
+
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        getMangaList(emptyList(), page)
 
     override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
-        val query = filters.findInstance<Filter.Title>()?.value?.trim()
-
-        if (!query.isNullOrBlank()) {
-            val searchUrl = "$baseUrl/search.php?order=hyoka&p=$page&word=${query.encodeURLParameter()}"
-            val document = client.get(requestBuilder(searchUrl)).asJsoup()
-            return parseSearchResults(document)
-        }
-
-        val sortFilter = filters.findInstance<Filter.Sort>()?.value?.index ?: 5
-        val selectFilters = filters.filterIsInstance<Filter.Select>()
-        val modifierIndex = selectFilters.firstOrNull()?.value ?: 0
-
-        val ranking = rankingValues.getOrElse(sortFilter) { "total" }
-        val modifier = modifierValues.getOrElse(modifierIndex) { "total" }
-
-        val url = "$baseUrl/rank/list/type/${ranking}_$modifier/?p=$page"
-        val document = client.get(requestBuilder(url)).asJsoup()
-        return parseNovelList(document)
+        val query = filters.findInstance<Filter.Title>()?.value.orEmpty().trim()
+        val period = filters.findInstance<Filter.Sort>()?.value?.index ?: 5
+        val modifier = filters.findInstance<Filter.Select>()?.value ?: 0
+        val url = SyosetuParser.listUrl(page, query, period, modifier)
+        return SyosetuParser.list(client.get(requestBuilder(url)).asJsoup(), page)
     }
 
-    private fun parseNovelList(document: com.fleeksoft.ksoup.nodes.Document): MangasPageInfo {
-        val currentPage = document.selectFirst(".is-current")?.text()?.toIntOrNull() ?: 1
-        
-        val novels = document.select(".c-card").mapNotNull { element ->
-            val anchor = element.selectFirst(".p-ranklist-item__title a")
-            val url = anchor?.attr("href")
-            val name = anchor?.text()?.trim()
-
-            if (url != null && !name.isNullOrBlank()) {
-                MangaInfo(
-                    key = url.replace(novelPrefix, ""),
-                    title = name,
-                    cover = "",
-                )
-            } else null
-        }
-
-        return MangasPageInfo(novels, novels.isNotEmpty())
+    private suspend fun document(key: String, html: String?): Document {
+        if (!html.isNullOrBlank()) return html.asJsoup()
+        return client.get(requestBuilder(SyosetuParser.url(key))).asJsoup()
     }
 
-    private fun parseSearchResults(document: com.fleeksoft.ksoup.nodes.Document): MangasPageInfo {
-        val novels = document.select(".searchkekka_box").mapNotNull { element ->
-            val novelDiv = element.selectFirst(".novel_h")
-            val novelA = novelDiv?.selectFirst("a")
-            val novelPath = novelA?.attr("href")?.replace(novelPrefix, "")
-            val novelName = novelDiv?.text()?.trim()
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo =
+        SyosetuParser.details(manga, document(manga.key, commands.findInstance<Command.Detail.Fetch>()?.html))
 
-            if (novelPath != null && !novelName.isNullOrBlank()) {
-                MangaInfo(
-                    key = novelPath,
-                    title = novelName,
-                    cover = "",
-                )
-            } else null
-        }
-
-        return MangasPageInfo(novels, novels.isNotEmpty())
+    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
+        val first = document(manga.key, commands.findInstance<Command.Chapter.Fetch>()?.html)
+        return SyosetuParser.chapters(manga, first) { url -> client.get(requestBuilder(url)).asJsoup() }
     }
 
-    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
-        val detailFetch = commands.findInstance<Command.Detail.Fetch>()
-        val document = if (detailFetch != null && detailFetch.html.isNotBlank()) {
-            detailFetch.html.asJsoup()
-        } else {
-            client.get(requestBuilder("$novelPrefix${manga.key}")).asJsoup()
-        }
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> =
+        SyosetuParser.pages(chapter.key, document(chapter.key, commands.findInstance<Command.Content.Fetch>()?.html))
+}
 
-        val title = document.selectFirst(".p-novel__title")?.text()?.trim() ?: manga.title
-        val author = document.selectFirst(".p-novel__author")?.text()
-            ?.replace("作者：", "")?.trim() ?: ""
-        val summary = document.selectFirst("#novel_ex")?.html() ?: ""
-        val genres = document.selectFirst("meta[property='og:description']")?.attr("content")
-            ?.split(" ")?.joinToString(",") ?: ""
+internal object SyosetuParser {
+    private val periods = listOf("daily", "weekly", "monthly", "quarter", "yearly", "total")
+    private val modifiers = listOf("total", "r", "er", "t")
+    private val pageParam = Regex("""[?&]p=(\d+)(?:&|$)""")
+    private val workPath = Regex("""/n[0-9a-z]+/""", RegexOption.IGNORE_CASE)
 
-        val announceText = document.selectFirst(".c-announce")?.text() ?: ""
+    fun listUrl(page: Int, query: String, period: Int, modifier: Int): String {
+        if (query.isNotBlank()) return "$CATALOG/search.php?order=hyoka&p=$page&word=${query.encodeURLParameter()}"
+        val ranking = periods.getOrElse(period) { "total" }
+        val type = modifiers.getOrElse(modifier) { "total" }
+        return "$CATALOG/rank/list/type/${ranking}_$type/?p=$page"
+    }
+
+    private fun path(key: String): String {
+        val relative = key.removePrefix(NOVELS).removePrefix("//ncode.syosetu.com").removePrefix(CATALOG)
+        return "/${relative.trim('/').substringBefore('?').substringBefore('#').trimEnd('/')}/"
+    }
+
+    fun url(key: String): String = NOVELS + path(key)
+
+    private fun pageOf(link: Element?): Int? =
+        link?.let { pageParam.find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }
+
+    fun list(doc: Document, page: Int): MangasPageInfo {
+        val novels = doc.select(".p-ranklist-item__detail, .searchkekka_box").mapNotNull { row ->
+            val link = row.selectFirst(".p-ranklist-item__title a, .novel_h a") ?: return@mapNotNull null
+            val key = path(link.attr("href"))
+            val title = link.text().trim()
+            if (!key.matches(workPath) || title.isBlank()) return@mapNotNull null
+            MangaInfo(
+                key = key,
+                title = title,
+                cover = "https://sbo.syosetu.com${key}twitter.png",
+                author = row.selectFirst(".p-ranklist-item__author, a[href*=mypage.syosetu.com]")?.text().orEmpty(),
+                description = row.selectFirst(".p-ranklist-item__synopsis, .ex")?.text().orEmpty(),
+            )
+        }.distinctBy { it.key }
+        val next = doc.select(".c-pager a, .pager a").any { pageOf(it) == page + 1 }
+        return MangasPageInfo(novels, novels.isNotEmpty() && next)
+    }
+
+    fun details(manga: MangaInfo, doc: Document): MangaInfo {
+        val date = doc.selectFirst(".p-novel__date-published")?.text().orEmpty()
+        val notices = doc.select(".c-announce").text()
         val status = when {
-            announceText.contains("連載中") || announceText.contains("未完結") -> MangaInfo.ONGOING
-            announceText.contains("更新されていません") -> MangaInfo.ON_HIATUS
-            announceText.contains("完結") -> MangaInfo.COMPLETED
-            else -> MangaInfo.UNKNOWN
+            date.startsWith("最終エピソード掲載日") || date.startsWith("掲載日") -> MangaInfo.COMPLETED
+            "更新されていません" in notices -> MangaInfo.ON_HIATUS
+            date.startsWith("最新エピソード掲載日") || "連載中" in notices || "未完結" in notices -> MangaInfo.ONGOING
+            "完結" in notices -> MangaInfo.COMPLETED
+            else -> manga.status
         }
-
+        val tags = doc.selectFirst("meta[property=og:description]")?.attr("content")
+            ?.split(" ")?.filter(String::isNotBlank)
         return manga.copy(
-            title = title,
-            author = author,
-            description = summary.replace(Regex("<[^>]+>"), ""),
-            genres = genres.split(",").map { it.trim() }.filter { it.isNotBlank() },
+            title = doc.selectFirst(".p-novel__title")?.text()?.trim() ?: manga.title,
+            author = doc.selectFirst(".p-novel__author")?.text()?.removePrefix("作者：")?.trim() ?: manga.author,
+            description = doc.selectFirst("#novel_ex, .p-novel__summary")?.text()
+                ?: manga.description.ifBlank { doc.selectFirst("meta[name=description]")?.attr("content").orEmpty() },
+            genres = tags ?: manga.genres,
             status = status,
+            cover = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { manga.cover } ?: manga.cover,
         )
     }
 
-    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
-        val chapterFetch = commands.findInstance<Command.Chapter.Fetch>()
-        val document = if (chapterFetch != null && chapterFetch.html.isNotBlank()) {
-            chapterFetch.html.asJsoup()
-        } else {
-            client.get(requestBuilder("$novelPrefix${manga.key}")).asJsoup()
+    suspend fun chapters(manga: MangaInfo, first: Document, load: suspend (String) -> Document): List<ChapterInfo> {
+        val work = path(manga.key)
+        // Short stories have the full reader on the work page and no table of contents.
+        if (first.selectFirst(".p-novel__body .p-novel__text") != null &&
+            first.selectFirst(".p-eplist__sublist, .p-novel__title--rensai") == null
+        ) {
+            val title = first.selectFirst(".p-novel__title")?.text()?.trim() ?: manga.title
+            return listOf(ChapterInfo(key = work, name = title, number = 1f))
         }
 
-        val chapters = mutableListOf<ChapterInfo>()
-
-        // Check for pagination
-        val lastPageLink = document.selectFirst(".c-pager__item--last")?.attr("href")
-
-        if (lastPageLink == null) {
-            // No pagination, parse chapters from current page
-            document.select(".p-eplist__sublist").forEach { element ->
-                val chapterLink = element.selectFirst("a")
-                val chapterUrl = chapterLink?.attr("href")
-                val chapterName = chapterLink?.text()?.trim()
-                val releaseDate = element.selectFirst(".p-eplist__update")?.text()?.trim()
-                    ?.split(" ")?.firstOrNull()?.replace("/", "-") ?: ""
-
-                if (chapterUrl != null && !chapterName.isNullOrBlank()) {
-                    chapters.add(ChapterInfo(
-                        name = chapterName,
-                        key = chapterUrl.replace(novelPrefix, ""),
-                    ))
-                }
+        val chapters = linkedMapOf<String, ChapterInfo>()
+        var doc = first
+        var page = 1
+        while (true) {
+            val before = chapters.size
+            for (link in doc.select(".p-eplist__sublist a[href]")) {
+                val key = path(link.attr("href"))
+                val number = key.removePrefix(work).trimEnd('/').toIntOrNull() ?: continue
+                val title = link.text().trim()
+                if (title.isEmpty() || number <= 0 || key in chapters) continue
+                chapters[key] = ChapterInfo(key = key, name = title, number = number.toFloat())
             }
-        } else {
-            // Has pagination, fetch all pages
-            val lastPageMatch = Regex("""\?p=(\d+)""").find(lastPageLink)
-            val totalPages = lastPageMatch?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            if (chapters.size == before) break
+            val next = pageOf(doc.selectFirst("a.c-pager__item--next"))
+            val last = pageOf(doc.selectFirst("a.c-pager__item--last")) ?: page
+            if (next != page + 1 && last <= page) break
+            page++
+            doc = load("$NOVELS$work?p=$page")
+        }
+        return chapters.values.toList()
+    }
 
-            for (pageNum in 1..totalPages) {
-                val pageDoc = if (pageNum == 1) {
-                    document
-                } else {
-                    client.get(requestBuilder("$novelPrefix${manga.key}?p=$pageNum")).asJsoup()
-                }
-
-                pageDoc.select(".p-eplist__sublist").forEach { element ->
-                    val chapterLink = element.selectFirst("a")
-                    val chapterUrl = chapterLink?.attr("href")
-                    val chapterName = chapterLink?.text()?.trim()
-                    val releaseDate = element.selectFirst(".p-eplist__update")?.text()?.trim()
-                        ?.split(" ")?.firstOrNull()?.replace("/", "-") ?: ""
-
-                    if (chapterUrl != null && !chapterName.isNullOrBlank()) {
-                        chapters.add(ChapterInfo(
-                            name = chapterName,
-                            key = chapterUrl.replace(novelPrefix, ""),
-                        ))
+    fun pages(key: String, doc: Document): List<Page> {
+        val sections = doc.select(".p-novel__body .p-novel__text")
+        val pages = mutableListOf<Page>()
+        val line = StringBuilder()
+        fun flush() {
+            val text = line.toString().trim()
+            if (text.isNotEmpty()) pages.add(Text(text))
+            line.clear()
+        }
+        fun visit(node: Node) {
+            when (node) {
+                is TextNode -> line.append(node.text())
+                is Element -> when (node.tagName()) {
+                    "rt", "rp", "script", "style", "noscript" -> Unit
+                    "br" -> flush()
+                    "img" -> {
+                        val attr = if (node.attr("data-src").isNotBlank()) "data-src" else "src"
+                        val src = node.absUrl(attr)
+                        if (src.startsWith("https://") || src.startsWith("http://")) {
+                            flush()
+                            pages.add(ImageUrl(src))
+                        }
+                    }
+                    else -> {
+                        node.childNodes().forEach(::visit)
+                        if (node.tagName() == "p") flush()
                     }
                 }
             }
         }
-
-        return chapters.mapIndexed { index, chapter ->
-            chapter.copy(number = (index + 1).toFloat())
+        // Syosetu also places illustrations in the preface and afterword.
+        for (section in sections) {
+            section.setBaseUri(url(key))
+            visit(section)
+            flush()
         }
+        if (pages.isEmpty()) return emptyList()
+        val title = doc.selectFirst(".p-novel__title")?.text()?.trim()
+        if (!title.isNullOrEmpty()) pages.add(0, Text(title))
+        return pages
     }
-
-    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        val contentFetch = commands.findInstance<Command.Content.Fetch>()
-        val document = if (contentFetch != null && contentFetch.html.isNotBlank()) {
-            contentFetch.html.asJsoup()
-        } else {
-            client.get(requestBuilder("$novelPrefix${chapter.key}")).asJsoup()
-        }
-
-        val chapterTitle = document.selectFirst(".p-novel__title")?.html() ?: ""
-        val chapterContent = document.selectFirst(".p-novel__body .p-novel__text:not([class*='p-novel__text--'])")?.html() ?: ""
-
-        val fullContent = "<h1>$chapterTitle</h1>$chapterContent"
-
-        return fullContent.split("\n", "</p>", "<p>", "<br>", "<br/>", "<br />")
-            .map { it.replace(Regex("<[^>]+>"), "").trim() }
-            .filter { it.isNotBlank() }
-            .map { Text(it) }
-    }
-
-    override val exploreFetchers: List<BaseExploreFetcher>
-        get() = listOf(
-            BaseExploreFetcher(
-                "Popular",
-                endpoint = "/rank/list/type/total_total/?p={page}",
-                selector = ".c-card",
-                nameSelector = ".p-ranklist-item__title a",
-                linkSelector = ".p-ranklist-item__title a",
-                linkAtt = "href",
-                coverSelector = "img",
-                coverAtt = "src",
-            )
-        )
-
-    override val detailFetcher: Detail
-        get() = SourceFactory.Detail(
-            nameSelector = ".p-novel__title",
-            coverSelector = "img",
-            coverAtt = "src",
-            descriptionSelector = "#novel_ex",
-            authorBookSelector = ".p-novel__author",
-        )
-
-    override val chapterFetcher: Chapters
-        get() = SourceFactory.Chapters(
-            selector = ".p-eplist__sublist",
-            nameSelector = "a",
-            linkSelector = "a",
-            linkAtt = "href",
-        )
-
-    override val contentFetcher: Content
-        get() = SourceFactory.Content(
-            pageContentSelector = ".p-novel__body .p-novel__text p",
-        )
 }
