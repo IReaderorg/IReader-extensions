@@ -12,6 +12,18 @@
     "sourceDir": "main"
   },
   {
+    "pkg": "ireader.indowebnovel.in",
+    "apk": "ireader-in-indowebnovel-v2.2.apk",
+    "name": "IndoWebNovel",
+    "id": 971142529064073327,
+    "lang": "in",
+    "code": 2,
+    "version": "2.2",
+    "description": "",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
     "pkg": "ireader.noveldeglace.fr",
     "apk": "ireader-fr-noveldeglace-v2.2.apk",
     "name": "NovelDeGlace",
@@ -20,18 +32,6 @@
     "code": 2,
     "version": "2.2",
     "description": "",
-    "nsfw": false,
-    "sourceDir": "main"
-  },
-  {
-    "pkg": "ireader.novelonline.en",
-    "apk": "ireader-en-novelonline-v2.2.apk",
-    "name": "NovelOnline",
-    "id": 8534783734268209516,
-    "lang": "en",
-    "code": 2,
-    "version": "2.2",
-    "description": "Novel source based on novelsonline.net",
     "nsfw": false,
     "sourceDir": "main"
   },
@@ -110,12 +110,12 @@
   },
   {
     "pkg": "ireader.readnovelfull.en",
-    "apk": "ireader-en-readnovelfull-v2.1.apk",
+    "apk": "ireader-en-readnovelfull-v2.2.apk",
     "name": "ReadNovelFull",
     "id": 2528364313208007455,
     "lang": "en",
-    "code": 1,
-    "version": "2.1",
+    "code": 2,
+    "version": "2.2",
     "description": "Read novels from ReadNovelFull",
     "nsfw": true,
     "sourceDir": "main",
@@ -304,19 +304,6 @@
     "assetsDir": "multisrc/readnovelfull/allnovel/assets"
   },
   {
-    "pkg": "ireader.allnovelfull.en",
-    "apk": "ireader-en-allnovelfull-v2.1.apk",
-    "name": "AllNovelFull",
-    "id": 3273374795580060030,
-    "lang": "en",
-    "code": 1,
-    "version": "2.1",
-    "description": "Read novels online",
-    "nsfw": false,
-    "sourceDir": "allnovelfull",
-    "assetsDir": "multisrc/readnovelfull/allnovelfull/assets"
-  },
-  {
     "pkg": "ireader.aquamanga.en",
     "apk": "ireader-en-aquamanga-v2.1.apk",
     "name": "AquaManga",
@@ -392,16 +379,15 @@
   },
   {
     "pkg": "ireader.boxnovel.en",
-    "apk": "ireader-en-boxnovel-v2.1.apk",
+    "apk": "ireader-en-boxnovel-v2.2.apk",
     "name": "BoxNovel",
     "id": 7944537582591806060,
     "lang": "en",
-    "code": 1,
-    "version": "2.1",
-    "description": "Read novels online",
+    "code": 2,
+    "version": "2.2",
+    "description": "",
     "nsfw": false,
-    "sourceDir": "boxnovel",
-    "assetsDir": "multisrc/readnovelfull/boxnovel/assets"
+    "sourceDir": "boxnovel"
   },
   {
     "pkg": "ireader.clicknovel.en",
@@ -443,12 +429,12 @@
   },
   {
     "pkg": "ireader.fanmtl.en",
-    "apk": "ireader-en-fanmtl-v2.2.apk",
+    "apk": "ireader-en-fanmtl-v2.3.apk",
     "name": "FanMTL",
     "id": 8296136693518469991,
     "lang": "en",
-    "code": 2,
-    "version": "2.2",
+    "code": 3,
+    "version": "2.3",
     "description": "",
     "nsfw": false,
     "sourceDir": "fanmtl",
@@ -576,18 +562,6 @@
     "nsfw": false,
     "sourceDir": "hizomanga",
     "assetsDir": "multisrc/madara/hizomanga/assets"
-  },
-  {
-    "pkg": "ireader.indowebnovel.in",
-    "apk": "ireader-in-indowebnovel-v2.2.apk",
-    "name": "IndoWebNovel",
-    "id": 971142529064073327,
-    "lang": "in",
-    "code": 2,
-    "version": "2.2",
-    "description": "",
-    "nsfw": false,
-    "sourceDir": "main"
   },
   {
     "pkg": "ireader.isekaiscan.en",
@@ -1036,32 +1010,6 @@
     "sourceDir": "main"
   },
   {
-    "pkg": "ireader.novelbin.en",
-    "apk": "ireader-en-novelbin-v2.1.apk",
-    "name": "NovelBin",
-    "id": 1876355330276701201,
-    "lang": "en",
-    "code": 1,
-    "version": "2.1",
-    "description": "Read novels online",
-    "nsfw": false,
-    "sourceDir": "novelbin",
-    "assetsDir": "multisrc/readnovelfull/novelbin/assets"
-  },
-  {
-    "pkg": "ireader.novelfull.en",
-    "apk": "ireader-en-novelfull-v2.1.apk",
-    "name": "NovelFull",
-    "id": 1811616907726599068,
-    "lang": "en",
-    "code": 1,
-    "version": "2.1",
-    "description": "Read novels online",
-    "nsfw": false,
-    "sourceDir": "novelfull",
-    "assetsDir": "multisrc/readnovelfull/novelfull/assets"
-  },
-  {
     "pkg": "ireader.novelgecesi.tu",
     "apk": "ireader-tu-novelgecesi-v2.2.apk",
     "name": "NovelGecesi",
@@ -1184,19 +1132,6 @@
     "nsfw": false,
     "sourceDir": "main",
     "assetsDir": "ru/ranobes/main/assets"
-  },
-  {
-    "pkg": "ireader.readnovelfull.en",
-    "apk": "ireader-en-readnovelfull-v2.1.apk",
-    "name": "ReadNovelFull",
-    "id": 2528364313208007455,
-    "lang": "en",
-    "code": 1,
-    "version": "2.1",
-    "description": "Read novels online free",
-    "nsfw": false,
-    "sourceDir": "readnovelfull",
-    "assetsDir": "multisrc/readnovelfull/readnovelfull/assets"
   },
   {
     "pkg": "ireader.readwebnovels.en",
@@ -1500,13 +1435,13 @@
   },
   {
     "pkg": "ireader.allnovelfull.en",
-    "apk": "ireader-en-allnovelfull-v2.3.apk",
+    "apk": "ireader-en-allnovelfull-v2.4.apk",
     "name": "AllNovelFull",
     "id": 3273374795580060030,
     "lang": "en",
-    "code": 3,
-    "version": "2.3",
-    "description": "",
+    "code": 4,
+    "version": "2.4",
+    "description": "Read AllNovelFull on NOVGO",
     "nsfw": false,
     "sourceDir": "main"
   },
@@ -1800,18 +1735,6 @@
     "sourceDir": "main"
   },
   {
-    "pkg": "ireader.fanmtl.en",
-    "apk": "ireader-en-fanmtl-v2.2.apk",
-    "name": "fanmtl",
-    "id": 8296136693518469991,
-    "lang": "en",
-    "code": 2,
-    "version": "2.2",
-    "description": "",
-    "nsfw": false,
-    "sourceDir": "main"
-  },
-  {
     "pkg": "ireader.fenrir.en",
     "apk": "ireader-en-fenrir-v2.11.apk",
     "name": "Fenrir",
@@ -1996,12 +1919,12 @@
   },
   {
     "pkg": "ireader.novelbin.en",
-    "apk": "ireader-en-novelbin-v2.1.apk",
+    "apk": "ireader-en-novelbin-v2.2.apk",
     "name": "NovelBin",
     "id": 1876355330276701201,
     "lang": "en",
-    "code": 1,
-    "version": "2.1",
+    "code": 2,
+    "version": "2.2",
     "description": "Read novels from NovelBin",
     "nsfw": true,
     "sourceDir": "main",
@@ -2090,6 +2013,18 @@
     "code": 1,
     "version": "2.1",
     "description": "",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
+    "pkg": "ireader.novelonline.en",
+    "apk": "ireader-en-novelonline-v2.2.apk",
+    "name": "NovelOnline",
+    "id": 8534783734268209516,
+    "lang": "en",
+    "code": 2,
+    "version": "2.2",
+    "description": "Novel source based on novelsonline.net",
     "nsfw": false,
     "sourceDir": "main"
   }
