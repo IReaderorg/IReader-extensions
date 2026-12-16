@@ -114,14 +114,14 @@ internal fun parseNovelfireChapterCount(html: String): Int =
  */
 internal fun novelfireLastPage(html: String): Int {
     val doc = Ksoup.parse(html)
-    val paginationPages = doc.select(".pagination a[href]")
-        .mapNotNull { link ->
-            Regex("[?&]page=(\\d+)").find(link.attr("href"))?.groupValues?.get(1)?.toIntOrNull()
-        }
-        .maxOrNull() ?: 0
+    val paginationPages = doc.select(".pagination a[href]").mapNotNull { pageNumber(it.attr("href")) }.maxOrNull() ?: 0
+    val current = doc.selectFirst(".pagination .active, .pagination [aria-current=page]")?.text()?.toIntOrNull() ?: 1
     val chapterInput = doc.selectFirst("#gotochapno")?.attr("max")?.toIntOrNull() ?: 0
-    return maxOf(paginationPages, novelfireChapterPages(chapterInput), 1)
+    return maxOf(paginationPages, novelfireChapterPages(chapterInput), current, 1)
 }
+
+private val pageParameter = Regex("""[?&]page=(\d+)""")
+private fun pageNumber(url: String): Int? = pageParameter.find(url)?.groupValues?.get(1)?.toIntOrNull()
 
 /**
  * NovelFire is behind a Cloudflare managed challenge that returns a 403 page
@@ -141,14 +141,15 @@ internal fun parseNovelfireChapters(html: String, baseUrl: String): List<Chapter
     Ksoup.parse(html).select(".chapter-list li").mapNotNull { element ->
         val link = element.selectFirst("a") ?: return@mapNotNull null
         val href = link.attr("href").takeIf { it.isNotBlank() && it != "#" } ?: return@mapNotNull null
-        val name = link.attr("title").takeIf { it.isNotBlank() } ?: "No Title Found"
+        val name = link.attr("title").ifBlank { link.text() }.ifBlank { "No Title Found" }
         val key = when {
+            href.startsWith("//") -> "https:$href"
             href.startsWith("http", ignoreCase = true) -> href
             href.startsWith("/") -> "$baseUrl$href"
             else -> "$baseUrl/$href"
         }
         ChapterInfo(name = name, key = key)
-    }
+    }.distinctBy { it.key }
 
 /**
  * 🔥 NovelFire Source - Declarative with SourceFactory
@@ -235,9 +236,15 @@ abstract class Novelfire(private val deps: Dependencies) : SourceFactory(deps = 
         manga: MangaInfo,
         commands: List<Command<*>>,
     ): Document {
-        val html = fetchDetailHtml(manga.key)
+        val html = fetchDetailHtml(getAbsoluteUrl(manga.key))
             ?: throw Exception("Unable to fetch ${manga.key}. The site may be blocking requests.")
         return Ksoup.parse(html)
+    }
+
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
+        val provided = commands.filterIsInstance<Command.Detail.Fetch>().firstOrNull { it.html.isNotBlank() }
+        val document = provided?.let { Ksoup.parse(it.html) } ?: getMangaDetailsRequest(manga, commands)
+        return detailParse(document).copy(key = manga.key)
     }
 
     /**
@@ -384,7 +391,7 @@ abstract class Novelfire(private val deps: Dependencies) : SourceFactory(deps = 
         chapter: ChapterInfo,
         commands: List<Command<*>>,
     ): Document {
-        val html = fetchHtml(chapter.key)
+        val html = fetchHtml(getAbsoluteUrl(chapter.key))
             ?: throw Exception("Unable to fetch ${chapter.key}. The site may be blocking requests.")
         return Ksoup.parse(html)
     }
@@ -392,9 +399,21 @@ abstract class Novelfire(private val deps: Dependencies) : SourceFactory(deps = 
     // ═══════════════════════════════════════════════════════════════
     // 📚 CUSTOM: Paginated Chapter Fetching
     // ═══════════════════════════════════════════════════════════════
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> =
+        super.getPageList(chapter, commands.filterNot { it is Command.Content.Fetch && it.html.isBlank() })
+
     override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
-        val novelPath = manga.key.removePrefix(baseUrl).removePrefix("/")
-        val detailHtml = fetchDetailHtml(manga.key)
+        val novelPath = manga.key.removePrefix(baseUrl).substringBefore('?').trim('/')
+        val provided = commands.filterIsInstance<Command.Chapter.Fetch>().firstOrNull { it.html.isNotBlank() }
+        if (provided != null) {
+            val rows = parseNovelfireChapters(provided.html, baseUrl)
+            if (rows.isNotEmpty()) {
+                val pages = novelfireLastPage(provided.html)
+                if (pages == 1) return applyChapterSorting(rows)
+                return applyChapterSorting(fetchChapterRange(novelPath, 1, pages, provided))
+            }
+        }
+        val detailHtml = fetchDetailHtml(getAbsoluteUrl(manga.key))
         val totalChapters = detailHtml?.let { parseNovelfireChapterCount(it) } ?: 0
         val advertisedPages = maxOf(novelfireChapterPages(totalChapters), 1)
         val cacheKey = novelfireCacheKey(novelPath)
@@ -438,8 +457,8 @@ abstract class Novelfire(private val deps: Dependencies) : SourceFactory(deps = 
     }
 
     /**
-     * Fetches chapter pages [firstPage] through the real last page. The newest
-     * page is always re-downloaded and is also used to discover the last page,
+     * Fetches chapter pages [firstPage] through the real last page. Use a supplied
+     * WebView page or fetch the newest page to discover the last page,
      * because the chapter count on the detail page can lag behind a release.
      * Older pages are immutable and are allowed to come from the HTTP cache.
      */
@@ -447,11 +466,14 @@ abstract class Novelfire(private val deps: Dependencies) : SourceFactory(deps = 
         novelPath: String,
         firstPage: Int,
         knownPages: Int,
+        provided: Command.Chapter.Fetch? = null,
     ): List<ChapterInfo> {
         var pages = maxOf(knownPages, firstPage, 1)
 
-        var probePage = pages
-        var probeHtml: String? = null
+        var probePage = if (provided == null) pages else {
+            pageNumber(provided.url)?.takeIf { it in 1..pages } ?: 1
+        }
+        var probeHtml = provided?.html
         while (probePage >= 1 && probeHtml == null) {
             probeHtml = fetchHtml(
                 novelfireChapterPageUrl(baseUrl, novelPath, probePage),
@@ -500,7 +522,7 @@ abstract class Novelfire(private val deps: Dependencies) : SourceFactory(deps = 
                 .awaitAll()
         }
 
-        return (rangeStart..pages).flatMap { chaptersByPage[it].orEmpty() }
+        return (rangeStart..pages).flatMap { chaptersByPage[it].orEmpty() }.distinctBy { it.key }
     }
 
     private suspend fun fetchDetailHtml(url: String): String? {
@@ -645,7 +667,7 @@ abstract class Novelfire(private val deps: Dependencies) : SourceFactory(deps = 
     override fun pageContentParse(document: Document): List<Page> {
         document.select(".box-ads, .box-notification").remove()
         document.select("*").forEach { if (it.tagName().startsWith("nf")) it.remove() }
-        return document.select("#content p").map { Text(it.text()) }
+        return document.select("#content p").eachText().map { Text(it) }
     }
 }
 

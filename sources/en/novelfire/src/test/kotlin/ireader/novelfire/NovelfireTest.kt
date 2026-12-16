@@ -1,7 +1,12 @@
 package ireader.novelfire
 
 import com.fleeksoft.ksoup.Ksoup
+import io.ktor.client.engine.mock.respond
 import ireader.core.source.model.ChapterInfo
+import ireader.core.source.model.Command
+import ireader.core.source.model.MangaInfo
+import ireader.core.source.model.Text
+import ireader.test.withSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,6 +14,76 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NovelfireTest {
+
+    @Test
+    fun `WebView captures keep the saved key and visible chapters without a second request`() = withSource(
+        { deps -> object : Novelfire(deps) {} },
+        { error("Unexpected network request") }
+    ) { source ->
+        val book = MangaInfo("https://novelfire.net/book/one", "One")
+        val detail = Command.Detail.Fetch(html = """<h1 class="novel-title">One</h1>""")
+        assertEquals(book.key, source.getMangaDetails(book, listOf(detail)).key)
+        val html = """
+            <ul class="chapter-list">
+              <li><a href="//novelfire.net/book/one/chapter-1">Chapter 1</a></li>
+              <li><a href="/book/one/chapter-1" title="Chapter 1">1</a></li>
+            </ul>
+        """
+        val chapter = source.getChapterList(book, listOf(Command.Chapter.Fetch(html = html))).single()
+        assertEquals("https://novelfire.net/book/one/chapter-1", chapter.key)
+        assertEquals("Chapter 1", chapter.name)
+        val reader = Command.Content.Fetch(html = """
+            <div id="content"><p>First</p><p></p><div class="box-ads"><p>Ad</p></div><p>Last</p></div>
+        """)
+        assertEquals(listOf(Text("First"), Text("Last")), source.getPageList(chapter, listOf(reader)))
+    }
+
+    @Test
+    fun `a captured chapter page still loads missing pages once`() {
+        val book = MangaInfo("https://novelfire.net/book/one", "One")
+        val requests = mutableListOf<String>()
+        withSource(
+            { deps -> object : Novelfire(deps) {} },
+            { request ->
+                requests.add(request.url.toString())
+                respond("""<ul class="chapter-list"><li><a href="/book/one/chapter-101">Chapter 101</a></li></ul>""")
+            }
+        ) { source ->
+            val supplied = Command.Chapter.Fetch(
+                url = "https://novelfire.net/book/one/chapters?page=1",
+                html = """
+                    <ul class="chapter-list"><li><a href="/book/one/chapter-1">Chapter 1</a></li></ul>
+                    <ul class="pagination"><li><a href="/book/one/chapters?page=2">2</a></li></ul>
+                """
+            )
+            val chapters = source.getChapterList(book, listOf(supplied))
+            assertEquals(listOf("https://novelfire.net/book/one/chapters?page=2"), requests)
+            assertEquals(setOf("Chapter 1", "Chapter 101"), chapters.map { it.name }.toSet())
+        }
+    }
+
+    @Test
+    fun `a default empty fetch command still loads the chapter`() = withSource(
+        { deps -> object : Novelfire(deps) {} },
+        { request ->
+            assertEquals("https://novelfire.net/book/one/chapter-1", request.url.toString())
+            respond("""<div id="content"><p>First</p></div>""")
+        }
+    ) { source ->
+        val chapter = ChapterInfo("/book/one/chapter-1", "Chapter 1")
+        assertEquals(listOf(Text("First")), source.getPageList(chapter, source.getCommands()))
+    }
+
+    @Test
+    fun `last page can be the active entry without a link`() {
+        val html = """
+            <ul class="pagination">
+                <li><a href="/book/one/chapters?page=1">1</a></li>
+                <li class="active"><span>2</span></li>
+            </ul>
+        """
+        assertEquals(2, novelfireLastPage(html))
+    }
 
     @Test
     fun `explore endpoints use placeholders the source factory can replace`() {
