@@ -26,6 +26,9 @@ including the last page, blanks, duplicates and locked chapters where relevant.
 Run the regression before and after the fix. Bump the version code of each
 affected extension. Prefer a shared correction when multiple flavors are broken.
 If a verified source was disabled, remove its entry from `not-working-source.json`.
+When the module folder differs from the lowercased extension name, set
+`assetsDir` relative to `sources/` so the publisher finds its existing PNG.
+For example, NovelTime uses `ar/novltime/main/assets`.
 Check `git diff --check` and review the actual changed paths.
 
 ## Verify and release
