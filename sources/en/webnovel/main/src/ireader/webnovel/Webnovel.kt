@@ -2,7 +2,6 @@ package ireader.webnovel
 
 import io.ktor.client.request.get
 import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
@@ -12,6 +11,7 @@ import ireader.core.source.model.Command
 import ireader.core.source.model.CommandList
 import ireader.core.source.model.Filter
 import ireader.core.source.model.FilterList
+import ireader.core.source.model.Listing
 import ireader.core.source.model.MangaInfo
 import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.MangasPageInfo
@@ -58,6 +58,9 @@ abstract class Webnovel(private val deps: Dependencies) : SourceFactory(deps = d
             headers.append(HttpHeaders.UserAgent, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
         }
     }
+
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        getMangaList(emptyList(), page)
 
     override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
         val query = filters.findInstance<Filter.Title>()?.value
@@ -152,8 +155,7 @@ abstract class Webnovel(private val deps: Dependencies) : SourceFactory(deps = d
     override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
         val chapterFetch = commands.findInstance<Command.Chapter.Fetch>()
         
-        val novelPath = if (manga.key.startsWith("/")) manga.key else "/${manga.key}"
-        val catalogUrl = "$baseUrl$novelPath/catalog"
+        val catalogUrl = getAbsoluteUrl(manga.key).trimEnd('/') + "/catalog"
         
         val document = if (chapterFetch != null && chapterFetch.html.isNotBlank()) {
             chapterFetch.html.asJsoup()
@@ -170,7 +172,7 @@ abstract class Webnovel(private val deps: Dependencies) : SourceFactory(deps = d
             
             volumeElement.select("li").forEach { chapterElement ->
                 val link = chapterElement.select("a")
-                val chapterTitle = link.attr("title")?.trim() ?: "No Title"
+                val chapterTitle = link.attr("title").trim().ifBlank { link.text() }.ifBlank { "No Title" }
                 val chapterPath = link.attr("href")
                 val isLocked = chapterElement.select("svg").isNotEmpty()
                 
@@ -194,17 +196,16 @@ abstract class Webnovel(private val deps: Dependencies) : SourceFactory(deps = d
         val document = if (contentFetch != null && contentFetch.html.isNotBlank()) {
             contentFetch.html.asJsoup()
         } else {
-            val url = if (chapter.key.startsWith("http")) chapter.key else "$baseUrl${chapter.key}"
+            val url = getAbsoluteUrl(chapter.key)
             client.get(customRequestBuilder(url)).asJsoup()
         }
         
-        // Remove comment elements
         document.select(".para-comment").remove()
-        
-        val title = document.select(".cha-tit").html()
-        val content = document.select(".cha-words").html()
-        
-        return listOf(Text("$title$content"))
+        val content = document.select(".cha-content p, .cha-words p").eachText().ifEmpty {
+            document.select(".cha-words").eachText()
+        }
+        if (content.isEmpty()) return emptyList()
+        return (document.select(".cha-tit").eachText() + content).map { Text(it) }
     }
 
     override val exploreFetchers: List<BaseExploreFetcher> get() = emptyList()

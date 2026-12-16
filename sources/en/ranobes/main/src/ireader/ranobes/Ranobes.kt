@@ -1,408 +1,201 @@
 package ireader.ranobes
 
-import kotlinx.serialization.json.Json
-
-import io.ktor.client.request.HttpRequestBuilder
+import com.fleeksoft.ksoup.nodes.Document
+import com.fleeksoft.ksoup.nodes.Element
 import io.ktor.client.request.get
-import io.ktor.client.request.headers
-import io.ktor.client.request.url
-import io.ktor.http.HeadersBuilder
-import io.ktor.http.HttpHeaders
-import ireader.core.log.Log
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.isSuccess
 import ireader.core.source.Dependencies
 import ireader.core.source.ParsedHttpSource
 import ireader.core.source.asJsoup
 import ireader.core.source.findInstance
-import ireader.core.source.model.ChapterInfo
-import ireader.core.source.model.Command
-import ireader.core.source.model.CommandList
-import ireader.core.source.model.Filter
-import ireader.core.source.model.FilterList
-import ireader.core.source.model.Listing
-import ireader.core.source.model.MangaInfo
-import ireader.core.source.model.MangasPageInfo
-import ireader.core.source.model.Page
-import ireader.core.source.model.Text
-import ireader.core.util.DefaultDispatcher
-import kotlinx.coroutines.withContext
-import com.fleeksoft.ksoup.Ksoup
-import com.fleeksoft.ksoup.nodes.Document
-import com.fleeksoft.ksoup.nodes.Element
+import ireader.core.source.model.*
+import kotlinx.serialization.json.Json
 import tachiyomix.annotations.Extension
 
 @Extension
-abstract class Ranobes(private val deps: Dependencies) : ParsedHttpSource(deps) {
+abstract class Ranobes(deps: Dependencies) : ParsedHttpSource(deps) {
 
     override val name = "Ranobes"
-
-    override val id: Long
-        get() = 13
+    override val id: Long get() = 13L
     override val baseUrl = "https://ranobes.top"
-
     override val lang = "en"
 
-    override fun getFilters(): FilterList {
-        return listOf(
-            Filter.Title(),
-            Filter.Sort(
-                "Sort By:",
-                arrayOf(
-                    "Latest",
-                    "Popular"
-                )
-            ),
-        )
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+    private val dataAssignment = Regex("""window\.__DATA__\s*=\s*""")
+    private val bookNumber = Regex("""(?:^|/)(\d+)(?=-|/|\.|$)""")
+    private val backgroundImage = Regex("""url\(\s*['"]?([^'")]+)""")
+
+    override fun getFilters(): FilterList = listOf(
+        Filter.Title(),
+        Filter.Sort("Sort By:", arrayOf("Latest", "Popular")),
+    )
+
+    class LatestListing : Listing("Latest")
+
+    override fun getListings(): List<Listing> = listOf(LatestListing())
+
+    override fun getCommands(): CommandList = listOf(
+        Command.Chapter.Select("Get Chapters", arrayOf("All", "Last 25 chapters"), 0),
+        Command.Chapter.Fetch(),
+        Command.Content.Fetch(),
+        Command.Detail.Fetch(),
+    )
+
+    private fun absolute(path: String): String = when {
+        path.isBlank() -> ""
+        path.startsWith("//") -> "https:$path"
+        else -> getAbsoluteUrl(path)
     }
 
-    val agent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/100.0.4896.127 Safari/537.36"
-
-    override fun getListings(): List<Listing> {
-        return listOf(
-            LatestListing(),
-        )
+    private suspend fun fetch(url: String): Document {
+        val response = client.get(requestBuilder(absolute(url)))
+        check(response.status.isSuccess()) { "Ranobes returned HTTP ${response.status.value}" }
+        return response.asJsoup()
     }
 
-    val maxTimeout = 15000L
-
-    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo {
-        return getLatest(page)
-    }
-
-    override fun getCommands(): CommandList {
-        return listOf(
-            Command.Chapter.Select(
-                "Get Chapters",
-                options = arrayOf(
-                    "None",
-                    "Last 25 Chapter"
-                ),
-                value = 0
-            ),
-            Command.Chapter.Fetch(),
-            Command.Content.Fetch(),
-            Command.Detail.Fetch(),
-        )
-    }
-
-    suspend fun getLatest(page: Int): MangasPageInfo {
-        var response: Document
-
-        val html = client.get(requestBuilder(baseUrl + fetchLatestEndpoint(page)))
-        response = html.asJsoup()
-
-        return bookListParse(
-            response,
-            latestSelector(),
-            latestNextPageSelector()
-        ) { latestFromElement(it) }
-    }
-
-    suspend fun getPopular(page: Int): MangasPageInfo {
-
-        var response = ""
-
-        val html = client.get(requestBuilder("$baseUrl/ranking/cstart=$page&ajax=true"))
-        response = html.asJsoup().html()
-
-        return bookListParse(
-            response.asJsoup(),
-            popularSelector(),
-            null
-        ) { popularFromElement(it) }
-    }
-
-    fun fetchSearchEndpoint(page: Int, query: String): String? =
-        "/index.php?do=search&subaction=search&search_start=0&full_search=0&result_from=1&story=$query"
-
-    suspend fun getSearch(page: Int, query: String): MangasPageInfo {
-
-        var response = ""
-
-        val html = client.get(requestBuilder(baseUrl + fetchSearchEndpoint(page, query)))
-        response = html.asJsoup().html()
-
-        return bookListParse(
-            response.asJsoup(),
-            searchSelector(),
-            searchNextPageSelector()
-        ) { searchFromElement(it) }
-    }
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        getMangaList(emptyList(), page)
 
     override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
-        val sorts = filters.findInstance<Filter.Sort>()?.value?.index
-        val query = filters.findInstance<Filter.Title>()?.value
-        if (!query.isNullOrBlank()) {
-            return getSearch(page, query)
+        val query = filters.findInstance<Filter.Title>()?.value.orEmpty().trim()
+        val popular = filters.findInstance<Filter.Sort>()?.value?.index == 1
+        val search = query.isNotEmpty()
+        val path = when {
+            search -> "/index.php?do=search&subaction=search&search_start=${page - 1}" +
+                "&full_search=0&result_from=1&story=${query.encodeURLParameter()}"
+            popular -> "/ranking/cstart=$page&ajax=true"
+            else -> "/novels/page/$page/"
         }
-        return when (sorts) {
-            0 -> getLatest(page)
-            1 -> getPopular(page)
-            else -> getLatest(page)
+        val selector = when {
+            search -> ".shortstory"
+            popular -> ".rank-story"
+            else -> ".short-cont"
         }
-    }
-
-    fun fetchLatestEndpoint(page: Int): String? =
-        "/novels/page/$page/"
-
-    fun fetchPopularEndpoint(page: Int): String? =
-        "/cstart=$page&ajax=true"
-
-    override fun HttpRequestBuilder.headersBuilder(block: HeadersBuilder.() -> Unit) {
-        headers {
-            append(
-                HttpHeaders.UserAgent,
-                "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36"
+        val doc = fetch(path)
+        val novels = doc.select(selector).mapNotNull { element ->
+            val anchor = element.selectFirst(".title a[href]") ?: element.selectFirst("a[href]") ?: return@mapNotNull null
+            val title = element.select(".title").text().ifBlank { anchor.text() }
+            val url = absolute(anchor.attr("href"))
+            if (url.isBlank() || title.isBlank()) return@mapNotNull null
+            val src = element.select(".fit-cover img").attr("src").ifBlank {
+                val style = element.select("figure, .cont-in .cover").attr("style")
+                backgroundImage.find(style)?.groupValues?.get(1).orEmpty()
+            }
+            MangaInfo(
+                key = url,
+                title = title,
+                cover = absolute(src),
+                description = element.select(".moreless__full, .cont-in div").text(),
+                genres = element.select(".rank-story-genre .small a").eachText(),
             )
-            append(HttpHeaders.CacheControl, "max-age=0")
-            append(HttpHeaders.Referrer, baseUrl)
         }
+        return MangasPageInfo(novels, novels.isNotEmpty() && doc.selectFirst(".icon-right") != null)
     }
-
-    fun popularSelector() = ".rank-story"
-
-    fun popularFromElement(element: Element): MangaInfo {
-        val url = element.select(".title a").attr("href")
-        val title = element.select(".title").text()
-        val thumbnailUrl = baseUrl + element.select(".fit-cover img").attr("src")
-        val desc = element.select(".moreless__full").text()
-        val genre = element.select(".rank-story-genre .small a").eachText()
-        return MangaInfo(
-            key = url,
-            title = title,
-            cover = thumbnailUrl,
-            description = desc,
-            genres = genre
-        )
-    }
-
-    fun popularLastPageSelector() = ".ranking__empty"
-
-    fun latestSelector(): String = ".short-cont"
-
-    fun latestFromElement(element: Element): MangaInfo {
-        val url = element.select("a").attr("href")
-        val title = element.select(".title").text()
-        val thumbnailUrl = element
-            .select("figure")
-            .attr("style")
-            .substringAfter("background-image: url(")
-            .substringBefore(");")
-        return MangaInfo(key = url, title = title, cover = thumbnailUrl)
-    }
-
-    fun latestNextPageSelector() = ".icon-right"
-
-    fun searchSelector() = ".shortstory"
-
-    fun searchFromElement(element: Element): MangaInfo {
-        val url = element.select(".title a").attr("href")
-        val title = element.select(".title a:not(span)").text()
-        val thumbnailUrl =
-            element.select(".cont-in .cover").attr("style").substringAfter("background-image: url(")
-                .substringBefore(");")
-        val desc = element.select(".cont-in div").text()
-        return MangaInfo(
-            key = url,
-            title = title,
-            cover = thumbnailUrl,
-            description = desc,
-        )
-    }
-
-    fun searchNextPageSelector(): String? = popularLastPageSelector()
 
     override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
-        val fetcher = commands.findInstance<Command.Detail.Fetch>()
-        if (fetcher != null) {
-            return detailParse(fetcher.html.asJsoup())
-        }
-
-        var response: Document;
-        val html = client.get(manga.key)
-        response = html.asJsoup();
-        return detailParse(response)
-    }
-
-    // manga details
-    override fun detailParse(document: Document): MangaInfo {
-        val title = document.select("h1.title").first()?.ownText()
-        val authorBookSelector = document.select(".tag_list a").text()
-        val cover = document.select(".r-fullstory-poster a").attr("href")
-        val description =
-            document.select(".cont-in .showcont-h .moreless__full").text()
-
-        val category = document.select("#mc-fs-genre .links a")
-            .eachText()
-
-        val status = document.select(".r-fullstory-spec .grey").first()
-            ?.text()
-            ?.replace("/[\t\n]/g", "")
-            ?.handleStatus()!!
-
-        return MangaInfo(
-            title = title ?: "",
-            cover = cover,
-            description = description,
-            author = authorBookSelector ?: "",
-            genres = category,
-            key = "",
-            status = status
+        val html = commands.findInstance<Command.Detail.Fetch>()?.html
+        val doc = if (!html.isNullOrBlank()) html.asJsoup() else fetch(manga.key)
+        val parsed = detailParse(doc)
+        return parsed.copy(
+            key = manga.key,
+            title = parsed.title.ifBlank { manga.title },
+            cover = parsed.cover.ifBlank { manga.cover },
+            status = if (parsed.status == MangaInfo.UNKNOWN) manga.status else parsed.status,
         )
     }
 
-    private fun String.handleStatus(): Long {
-        return when (this) {
-            "OnGoing" -> MangaInfo.ONGOING
-            "Completed" -> MangaInfo.COMPLETED
-            else -> MangaInfo.ONGOING
-        }
-    }
-
-    // chapters
-    override fun chaptersRequest(book: MangaInfo): HttpRequestBuilder {
-        return HttpRequestBuilder().apply {
-            url(book.key)
-            headers { headers }
-        }
+    override fun detailParse(document: Document): MangaInfo {
+        val status = document.selectFirst(".r-fullstory-spec .grey")?.text()?.trim()?.lowercase()
+        return MangaInfo(
+            key = "",
+            title = document.selectFirst("h1.title")?.ownText().orEmpty(),
+            cover = absolute(document.select(".r-fullstory-poster a").attr("href")),
+            description = document.select(".cont-in .showcont-h .moreless__full").text(),
+            author = document.select(".tag_list a").text(),
+            genres = document.select("#mc-fs-genre .links a").eachText(),
+            status = when (status) {
+                "completed" -> MangaInfo.COMPLETED
+                "ongoing" -> MangaInfo.ONGOING
+                else -> MangaInfo.UNKNOWN
+            },
+        )
     }
 
     override fun chaptersSelector() = ".cat_line"
 
     override fun chapterFromElement(element: Element): ChapterInfo {
-        val link = baseUrl + element.select("a").attr("href")
-        val name = element.select("a").attr("title")
-
-        return ChapterInfo(name = name, key = link)
+        val anchor = element.select("a")
+        val name = anchor.attr("title").ifBlank { element.select("h6").text() }.ifBlank { anchor.text() }
+        return ChapterInfo(key = absolute(anchor.attr("href")), name = name)
     }
 
-    fun mtlChapterFromElement(element: Element): ChapterInfo {
-        val link = baseUrl + element.select("a").attr("href")
-        val name = element.select("h6").text()
-        return ChapterInfo(name = name, key = link)
+    private fun chapterData(document: Document): ChapterDTO? {
+        for (script in document.select("script")) {
+            val data = script.data()
+            val assignment = dataAssignment.find(data) ?: continue
+            val payload = data.substring(assignment.range.last + 1).trim().removeSuffix(";")
+            return json.decodeFromString<ChapterDTO>(payload)
+        }
+        return null
     }
 
-    override suspend fun getChapterList(
-        manga: MangaInfo,
-        commands: List<Command<*>>
-    ): List<ChapterInfo> {
-        val chapterFetch = commands.findInstance<Command.Chapter.Fetch>()
-        if (chapterFetch != null) {
-            return chaptersParse(chapterFetch.html.asJsoup()).reversed()
-        }
+    private fun htmlChapters(document: Document): List<ChapterInfo> {
+        val rows = document.select(chaptersSelector()).ifEmpty { document.select("#dle-content a:has(h6)") }
+        return rows.map { chapterFromElement(it) }.filter { it.key.isNotBlank() && it.name.isNotBlank() }
+    }
 
-        val command = commands.findInstance<Command.Chapter.Select>()
+    private fun ChapterDTO.items(): List<ChapterInfo> = chapters.map {
+        ChapterInfo(key = "$baseUrl/read-${it.id}.html", name = it.title)
+    }
 
-        val bookId = Regex("[0-9]+").find(manga.key)?.value
+    override fun chaptersParse(document: Document): List<ChapterInfo> =
+        chapterData(document)?.items() ?: htmlChapters(document)
 
-        if (command != null) {
-            var response = ""
-
-            val html =
-                client.get(requestBuilder("$baseUrl/chapters/${bookId}/page/1/"))
-            response = html.asJsoup().html().substringAfter("<script>window.__DATA__ = ")
-                .substringBefore("</script>")
-            val chapters = Json { ignoreUnknownKeys = true }.decodeFromString<ChapterDTO>(response)
-//            response = deps.httpClients.browser.fetch(
-//                        "https://ranobes.net/chapters/${bookId.first()}/page/1/",
-//                        selector = chaptersSelector(),
-//                        timeout = maxTimeout
-//                    ).responseBody
-
-            return chaptersParse(chapters)
-        }
-
-        val chapters = mutableListOf<ChapterInfo>()
-        var currentPage = 1
-        var res = ""
-        val html =
-            client.get(requestBuilder("https://ranobes.net/chapters/${bookId}/page/1/"))
-        res = html.asJsoup().html().substringAfter("<script>window.__DATA__ = ")
-            .substringBefore("</script>")
-        Log.error { res }
-        val json1 = Json { ignoreUnknownKeys = true }.decodeFromString<ChapterDTO>(res)
-//        res = deps.httpClients.browser.fetch(
-//                    "https://ranobes.net/chapters/${bookId.first()}/page/1/",
-//                    selector = chaptersSelector(),
-//                    timeout = maxTimeout
-//                ).responseBody
-
-        chapters.addAll(chaptersParse(json1))
-        val maxPage: Int = json1.pages_count
-        val list = mutableListOf<ChapterInfo>()
-        withContext(DefaultDispatcher) {
-            for (i in 1..maxPage) {
-                val response = client.get(
-                    "$baseUrl/chapters/${json1.book_id}/page/$i/"
-                ).asJsoup().html().substringAfter("<script>window.__DATA__ = ")
-                    .substringBefore("</script>")
-
-                val json2 = Json { ignoreUnknownKeys = true }.decodeFromString<ChapterDTO>(response)
-
-                list.addAll(
-                    chaptersParse(
-                        json2
-                    )
-                )
+    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
+        val recent = commands.findInstance<Command.Chapter.Select>()?.value == 1
+        val supplied = commands.findInstance<Command.Chapter.Fetch>()?.html
+        val chapters = linkedMapOf<String, ChapterInfo>()
+        fun append(rows: List<ChapterInfo>) {
+            for (chapter in rows) {
+                if (chapter.key !in chapters) chapters[chapter.key] = chapter
+                if (recent && chapters.size == 25) break
             }
         }
-        return list.reversed()
-    }
 
-    override fun chaptersParse(document: Document): List<ChapterInfo> {
-        val mainChapters = document.select(chaptersSelector()).map { chapterFromElement(it) }
-        if (mainChapters.isNotEmpty()) {
-            return mainChapters.map { it.copy(key = it.key.substringAfter(baseUrl)) }
+        if (!supplied.isNullOrBlank()) {
+            append(chaptersParse(supplied.asJsoup()))
+        } else {
+            val id = bookNumber.find(manga.key)?.groupValues?.get(1) ?: error("Missing Ranobes book ID")
+            val first = fetch("/chapters/$id/page/1/")
+            val data = chapterData(first)
+            append(data?.items() ?: htmlChapters(first))
+            if (!recent && data != null) {
+                val book = data.book_id?.toString() ?: id
+                for (page in 2..data.pages_count) {
+                    val previousSize = chapters.size
+                    append(chaptersParse(fetch("/chapters/$book/page/$page/")))
+                    if (chapters.size == previousSize) break
+                }
+            }
         }
-        return document.select("#dle-content a").map { mtlChapterFromElement(it) }.reversed()
-    }
-
-    fun chaptersParse(chapterDTO: ChapterDTO): List<ChapterInfo> {
-        return chapterDTO.chapters.map { chater ->
-            ChapterInfo(
-                key = "$baseUrl/read-${chater.id}.html",
-                name = chater.title,
-            )
-        }
+        return chapters.values.toList().asReversed()
     }
 
     override fun pageContentParse(document: Document): List<String> {
-        return document.select(".shortstory h1,h3,p").eachText()
+        val body = document.selectFirst(".shortstory") ?: document.selectFirst("#dle-content") ?: return emptyList()
+        return body.select("h1, h3, p").eachText()
     }
 
     override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        val fetcher = commands.findInstance<Command.Content.Fetch>()
-        if (fetcher != null) {
-            return pageContentParse(fetcher.html.asJsoup()).map { Text(it) }
-        }
-        var response = ""
-
-        val htmlPage = client.get(chapter.key)
-        response = htmlPage.asJsoup().html()
-
-//        response = deps.httpClients.browser.fetch(
-//            chapter.key,
-//            selector = ".shortstory h1,p",
-//            userAgent = agent,
-//            timeout = maxTimeout
-//        ).responseBody
-        return pageContentParse(Ksoup.parse(response)).map {
-            Text(
-                it
-            )
-        }
+        val html = commands.findInstance<Command.Content.Fetch>()?.html
+        val lines = if (!html.isNullOrBlank()) pageContentParse(html.asJsoup()) else getContents(chapter)
+        return lines.map { Text(it) }
     }
 
-    class LatestListing() : Listing("Latest")
-
-    override suspend fun getContents(chapter: ChapterInfo): List<String> {
-        return emptyList()
-    }
-
-    override fun contentRequest(chapter: ChapterInfo): HttpRequestBuilder {
-        return HttpRequestBuilder().apply {
-            url(chapter.key)
-            headers { headers }
-        }
-    }
+    override suspend fun getContents(chapter: ChapterInfo): List<String> =
+        pageContentParse(fetch(chapter.key))
 }

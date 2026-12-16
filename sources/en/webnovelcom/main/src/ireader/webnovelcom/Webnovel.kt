@@ -2,20 +2,19 @@ package ireader.webnovelcom
 
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
-import io.ktor.client.request.headers
-import io.ktor.client.request.url
-import ireader.core.util.DefaultDispatcher
-import kotlinx.coroutines.withContext
 import ireader.core.source.Dependencies
 import ireader.core.source.ParsedHttpSource
 import ireader.core.source.asJsoup
 import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.Command
+import ireader.core.source.model.CommandList
 import ireader.core.source.model.Filter
 import ireader.core.source.model.FilterList
 import ireader.core.source.model.Listing
 import ireader.core.source.model.MangaInfo
 import ireader.core.source.model.MangasPageInfo
+import ireader.core.source.model.Page
+import ireader.core.source.model.Text
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
 import tachiyomix.annotations.Extension
@@ -30,6 +29,12 @@ abstract class Webnovel(deps: Dependencies) : ParsedHttpSource(deps) {
     override val lang = "en"
 
     override val id: Long = 16
+
+    override fun getCommands(): CommandList = listOf(
+        Command.Detail.Fetch(),
+        Command.Chapter.Fetch(),
+        Command.Content.Fetch(),
+    )
 
     override fun getUserAgent() = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
@@ -145,6 +150,12 @@ abstract class Webnovel(deps: Dependencies) : ParsedHttpSource(deps) {
     private fun searchNextPageSelector() = popularNextPageSelector()
 
     // manga details
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
+        val html = commands.findInstance<Command.Detail.Fetch>()?.html
+        val doc = if (!html.isNullOrBlank()) html.asJsoup() else client.get(detailRequest(manga)).asJsoup()
+        return detailParse(doc).copy(key = manga.key)
+    }
+
     override fun detailParse(document: Document): MangaInfo {
         val thumbnailUrl = "http:" + document.select("i.g_thumb img:first-child").attr("src")
         val title = document.select("div.g_col h2").text()
@@ -161,17 +172,13 @@ abstract class Webnovel(deps: Dependencies) : ParsedHttpSource(deps) {
     }
 
     // chapters
-    override fun chaptersRequest(book: MangaInfo): HttpRequestBuilder {
-        return HttpRequestBuilder().apply {
-            url(book.key + "/catalog")
-            headers { headers }
-        }
-    }
+    override fun chaptersRequest(book: MangaInfo): HttpRequestBuilder =
+        requestBuilder(getAbsoluteUrl(book.key).trimEnd('/') + "/catalog")
 
     override fun chaptersSelector() = ".volume-item li a"
 
     override fun chapterFromElement(element: Element): ChapterInfo {
-        val key = baseUrl + element.attr("href")
+        val key = getAbsoluteUrl(element.attr("href"))
         val name = if (element.select("svg").hasAttr("class")) {
             "\uD83D\uDD12 "
         } else {
@@ -187,32 +194,30 @@ abstract class Webnovel(deps: Dependencies) : ParsedHttpSource(deps) {
         manga: MangaInfo,
         commands: List<Command<*>>
     ): List<ChapterInfo> {
-        return kotlin.runCatching {
-            return@runCatching withContext(DefaultDispatcher) {
-
-                val request = client.get(chaptersRequest(book = manga)).asJsoup()
-
-                return@withContext chaptersParse(request)
-            }
-        }.getOrThrow()
+        val html = commands.findInstance<Command.Chapter.Fetch>()?.html
+        val doc = if (!html.isNullOrBlank()) html.asJsoup() else client.get(chaptersRequest(manga)).asJsoup()
+        return chaptersParse(doc)
     }
 
     override fun pageContentParse(document: Document): List<String> {
-        val title: List<String> = listOf(document.select("div.cha-tit").text())
-        val content: List<String> = document.select("div.cha-content p").eachText()
-        return title + content
-    }
-
-    override suspend fun getContents(chapter: ChapterInfo): List<String> {
-        return pageContentParse(client.get(contentRequest(chapter)).asJsoup())
-    }
-
-    override fun contentRequest(chapter: ChapterInfo): HttpRequestBuilder {
-        return HttpRequestBuilder().apply {
-            url(chapter.key)
-            headers { headers }
+        document.select(".para-comment").remove()
+        val content = document.select(".cha-content p, .cha-words p").eachText().ifEmpty {
+            document.select(".cha-words").eachText()
         }
+        if (content.isEmpty()) return emptyList()
+        return document.select(".cha-tit").eachText() + content
     }
+
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        // A signed-in WebView may already display the purchased chapter. A second
+        // request with the regular HTTP client would replace it with a preview.
+        val html = commands.findInstance<Command.Content.Fetch>()?.html
+        val lines = if (!html.isNullOrBlank()) pageContentParse(html.asJsoup()) else getContents(chapter)
+        return lines.map { Text(it) }
+    }
+
+    override fun contentRequest(chapter: ChapterInfo): HttpRequestBuilder =
+        requestBuilder(getAbsoluteUrl(chapter.key))
 
     private fun parseChapterDate(date: String): Long {
         return DateParser.parseRelativeOrAbsoluteDate(date)
