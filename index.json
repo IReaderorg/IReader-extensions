@@ -24,6 +24,18 @@
     "sourceDir": "main"
   },
   {
+    "pkg": "ireader.kakuyomu.jp",
+    "apk": "ireader-jp-kakuyomu-v2.2.apk",
+    "name": "Kakuyomu",
+    "id": 1867775413125979803,
+    "lang": "jp",
+    "code": 2,
+    "version": "2.2",
+    "description": "Kakuyomu - Japanese novel site",
+    "nsfw": false,
+    "sourceDir": "main"
+  },
+  {
     "pkg": "ireader.lnmakineceviri.tu",
     "apk": "ireader-tu-lnmakineceviri-v2.1.apk",
     "name": "LnMakineCeviri",
@@ -159,12 +171,12 @@
   },
   {
     "pkg": "ireader.syosetu.jp",
-    "apk": "ireader-jp-syosetu-v2.1.apk",
+    "apk": "ireader-jp-syosetu-v2.2.apk",
     "name": "Syosetu",
     "id": 1623191477460641191,
     "lang": "jp",
-    "code": 1,
-    "version": "2.1",
+    "code": 2,
+    "version": "2.2",
     "description": "Syosetu - Japanese novel site",
     "nsfw": false,
     "sourceDir": "main"
