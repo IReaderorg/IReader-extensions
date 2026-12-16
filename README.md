@@ -17,6 +17,23 @@ Check out the repo's [sample](https://github.com/kazemcodes/IReader-extensions/t
 
 ## Quick Start
 
+### Testing a source
+
+With Python 3.10+, JDK 21 and the Android SDK installed, run these from the repo root.
+
+```bash
+python scripts/check_sources.py --list
+python scripts/check_sources.py en/noveldex --assemble
+python scripts/check_sources.py multisrc/readwn --flavor wuxiabox-en
+python scripts/check_sources.py --changed origin/master
+python scripts/check_sources.py --all
+```
+
+The command configures only the selected sources. It reports fixture counts separately
+from build-only modules. To try a public chapter over the network, add `--live` and
+optionally `--query "book title"` for a single source. See [source maintenance](AGENTS.md)
+for the test approach, issue triage and release checks.
+
 ### Creating a New Source
 
 ```bash

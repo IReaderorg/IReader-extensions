@@ -1,0 +1,51 @@
+# Maintaining IReader extensions
+
+## Start with evidence
+
+1. Read the issue, comments and linked PRs. Search both `sources/<lang>/<name>`
+   and `sources/multisrc/<family>`. Check the published `repov2` index and
+   `not-working-source.json` when a source appears to be missing.
+2. Use the repository's existing code indexes when available. Inspect the class,
+   shared parser, Gradle registration and the module's tests together. Preserve
+   application IDs, source IDs and existing book keys when a domain changes.
+3. Reproduce the failure on a public example. Check the final URL, page type,
+   selectors or JSON fields, pagination and chapter access. A challenge, login page,
+   rate limit or local DNS failure alone does not establish that a site has closed.
+   Check a second network or registry and look for an official move. Keep credentials,
+   cookies and full downloaded books out of Git.
+
+## Make a small regression test
+
+Put a Kotlin test in the module's `src/test/kotlin`. For one flavor of a shared
+family, use `src/test<Flavor>/kotlin`. Use short synthetic HTML or JSON matching the
+observed fields. The `withSource` helper in `extensions/test` runs the generated
+extension against Ktor's mock transport. See the NovelDex tests for a complete
+browse, search, detail, chapter list and content example. Check keys and ordering,
+including the last page, blanks, duplicates and locked chapters where relevant.
+
+Run the regression before and after the fix. Bump the version code of each
+affected extension. Prefer a shared correction when multiple flavors are broken.
+If a verified source was disabled, remove its entry from `not-working-source.json`.
+Check `git diff --check` and review the actual changed paths.
+
+## Verify and release
+
+- `python scripts/check_sources.py en/noveldex --assemble` runs fixture tests
+  and builds release APKs. No device installation is needed.
+- `python scripts/check_sources.py --changed origin/master` includes tracked
+  and new files. Shared build changes select all modules. A module without a
+  fixture gets a release build and is reported as build only.
+- `python scripts/check_sources.py --all` runs the fixture suites. Pull request
+  checks also run them with release builds. Test reports are under each module's
+  `build/test-results`. A build alone cannot confirm a parser works.
+- `python scripts/check_sources.py en/noveldex --live --query "Legendary Hero"`
+  makes anonymous requests using the compiled source. It reads the first matching
+  book and its first accessible chapter. For a multi-source family, add
+  `--flavor wuxiabox-en` or the appropriate flavor. Choose a known free book.
+  Network tests require an accessible site and cannot simulate the app's logged-in
+  WebView or persistent storage. The manual **Source Health Check** workflow also
+  supports this mode. Keep live traffic out of pull request tests.
+- Report what passed, what required a browser and what remains unverified.
+  When authorized to merge, review the diff and checks for the current PR head.
+  Verify the publish job and the corresponding APK and index entry on `repov2`
+  before reporting availability to readers.
