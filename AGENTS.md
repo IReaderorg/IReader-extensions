@@ -35,16 +35,17 @@ Check `git diff --check` and review the actual changed paths.
 - `python scripts/check_sources.py --changed origin/master` includes tracked
   and new files. Shared build changes select all modules. A module without a
   fixture gets a release build and is reported as build only.
-- `python scripts/check_sources.py --all` runs the fixture suites. Pull request
-  checks also run them with release builds. Test reports are under each module's
+- `python scripts/check_sources.py --all` runs the fixture suites locally.
+  Test reports are under each module's
   `build/test-results`. A build alone cannot confirm a parser works.
 - `python scripts/check_sources.py en/noveldex --live --query "Legendary Hero"`
   makes anonymous requests using the compiled source. It reads the first matching
   book and its first accessible chapter. For a multi-source family, add
   `--flavor wuxiabox-en` or the appropriate flavor. Choose a known free book.
   Network tests require an accessible site and cannot simulate the app's logged-in
-  WebView or persistent storage. The manual **Source Health Check** workflow also
-  supports this mode. Keep live traffic out of pull request tests.
+  WebView or persistent storage. Run these checks locally. GitHub Actions only
+  builds release artifacts and generates the repository for affected modules.
+  Changes to shared build infrastructure and releases on master build the full catalog.
 - Report what passed, what required a browser and what remains unverified.
   When authorized to merge, review the diff and checks for the current PR head.
   Verify the publish job and the corresponding APK and index entry on `repov2`

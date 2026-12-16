@@ -34,6 +34,10 @@ from build-only modules. To try a public chapter over the network, add `--live` 
 optionally `--query "book title"` for a single source. See [source maintenance](AGENTS.md)
 for the test approach, issue triage and release checks.
 
+Run parser and website checks locally. Pull requests build APKs and generate
+the repository for affected source modules. Shared build changes and releases
+on master build the full catalog. Website availability never gates a merge.
+
 ### Creating a New Source
 
 ```bash

@@ -22,11 +22,17 @@ def has_tests(key):
     return any((SOURCES / key / "src").glob("test*/**/*.kt"))
 
 
+SHARED_DIRS = ("buildSrc/", "extensions/", "common/", "multisrc/", "compiler/",
+               "annotations/", "defaultRes/", "gradle/", "js-sources/", ".github/runner-files/")
+SHARED_FILES = {"settings.gradle.kts", "build.gradle.kts", "gradlew", "gradlew.bat",
+                "gradle.properties", "scripts/check_sources.py", ".github/workflows/build_pull_request.yml",
+                ".github/workflows/build_push.yml", ".ci-rebuild-trigger"}
+
+
 def affected(paths, known):
     result = set()
     for path in paths:
-        if path.startswith(("buildSrc/", "extensions/", "common/", "multisrc/", "compiler/",
-                            "annotations/", "gradle/", "settings.gradle.kts", "build.gradle.kts")):
+        if path.startswith(SHARED_DIRS) or path in SHARED_FILES:
             return list(known)
         parts = path.split("/")
         if parts[0] == "sources" and len(parts) >= 3:
@@ -43,7 +49,16 @@ def changed(base):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=ROOT).decode().split("\0")
 
-    return git("diff", "--name-only", "-z", base, "--") + git("ls-files", "-zo", "--exclude-standard")
+    # A move between modules changes both the old and the new reader.
+    return git("diff", "--no-renames", "--name-only", "-z", "--end-of-options", base, "--") + git(
+        "ls-files", "-zo", "--exclude-standard")
+
+
+def pr_matrix(keys, size):
+    return {"include": [
+        {"chunk": start // size, "modules": ",".join(keys[start:start + size])}
+        for start in range(0, len(keys), size)
+    ]}
 
 
 def project(key):
@@ -75,7 +90,8 @@ def main():
     group.add_argument("--list", action="store_true", help="list the available source modules")
     group.add_argument("--all", action="store_true", help="check every module with Kotlin tests")
     group.add_argument("--changed", metavar="BASE", help="check sources changed since BASE, including local edits")
-    group.add_argument("--matrix", type=int, metavar="SIZE", help="print the CI build matrix")
+    parser.add_argument("--matrix", type=int, metavar="SIZE",
+                        help="print the release matrix, or a PR matrix with --changed BASE")
     parser.add_argument("--assemble", action="store_true", help="also build release APKs")
     parser.add_argument("--live", action="store_true", help="also read one public chapter (one source only)")
     parser.add_argument("--query", help="specific live search term, otherwise derived from the first result")
@@ -85,7 +101,15 @@ def main():
     if args.matrix is not None:
         if args.matrix < 1 or not known:
             parser.error("a positive chunk size and at least one module are required")
-        print(json.dumps({"chunk": list(range((len(known) + args.matrix - 1) // args.matrix))}))
+        if args.sources or args.all or args.list or args.live or args.flavor or args.assemble or args.query:
+            parser.error("--matrix can only be combined with --changed BASE")
+        if args.changed:
+            keys = affected(changed(args.changed), known)
+            # An empty output skips the matrix job before GitHub expands it.
+            if keys:
+                print(json.dumps(pr_matrix(keys, args.matrix)))
+        else:
+            print(json.dumps({"chunk": list(range((len(known) + args.matrix - 1) // args.matrix))}))
         return 0
     if args.list:
         for key in known:

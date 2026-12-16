@@ -35,6 +35,36 @@ class SourceSelectionTest(unittest.TestCase):
         self.assertEqual(":extensions:individual:en:one", checks.project("en/one"))
         self.assertEqual(":extensions:multisrc:family", checks.project("multisrc/family"))
 
+    def pull_request(self, paths):
+        with patch.object(checks, "modules", return_value=self.keys), \
+                patch.object(checks, "changed", return_value=paths), \
+                patch.object(sys, "argv", ["check_sources.py", "--matrix", "2", "--changed", "BASE"]), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(0, checks.main())
+            return output.getvalue()
+
+    def test_pr_build_is_scoped_to_affected_modules(self):
+        matrix = self.pull_request(["sources/en/one/main/Book.kt", "sources/en/one/icon.png"])
+        self.assertEqual({"include": [{"chunk": 0, "modules": "en/one"}]}, json.loads(matrix))
+        self.assertEqual("", self.pull_request(["README.md", "docs/examples.kt"]))
+
+    def test_shared_build_changes_cover_each_module_once(self):
+        for path in ["buildSrc/plugin.kt", "gradle/libs.versions.toml", "settings.gradle.kts",
+                     ".github/workflows/build_pull_request.yml", "defaultRes/AndroidManifest.xml"]:
+            with self.subTest(path=path):
+                matrix = json.loads(self.pull_request([path]))
+                self.assertEqual([{"chunk": 0, "modules": "ar/two,en/one"},
+                                  {"chunk": 1, "modules": "multisrc/family"}], matrix["include"])
+
+    def test_pr_job_builds_the_repository_without_running_source_tests(self):
+        for name in ["build_pull_request", "build_push", "source-health"]:
+            path = checks.ROOT / ".github/workflows" / (name + ".yml")
+            with self.subTest(workflow=name):
+                workflow = path.read_text(encoding="utf-8")
+                self.assertIn("./gradlew assembleRelease repo", workflow)
+                self.assertNotIn("checkSource", workflow)
+                self.assertNotIn("--live", workflow)
+
     def test_flavor_tests_and_shared_readers_are_detected(self):
         flavor = self.root / "multisrc/family/src/testSite-en/kotlin"
         flavor.mkdir(parents=True)

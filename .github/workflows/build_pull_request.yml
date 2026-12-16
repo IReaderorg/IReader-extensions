@@ -24,21 +24,26 @@ jobs:
       individualMatrix: ${{ steps.generate-matrices.outputs.individualMatrix }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The PR merge commit and both parents, including the exact base SHA.
+          fetch-depth: 2
       - name: Validate Gradle Wrapper
         uses: gradle/wrapper-validation-action@v3
-      - name: Test source selection
-        run: python3 -m unittest discover -s scripts/tests
-      - name: Count source modules without configuring Gradle
+      - name: Select affected sources and their dependents
         id: generate-matrices
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          matrix=$(python3 scripts/check_sources.py --matrix "$CI_CHUNK_SIZE")
+          matrix=$(python3 scripts/check_sources.py --matrix "$CI_CHUNK_SIZE" --changed "$BASE_SHA")
           echo "individualMatrix=$matrix" >> "$GITHUB_OUTPUT"
 
   build_individual:
-    name: Build modules
+    name: Build modules (${{ matrix.chunk }})
     needs: prepare
+    if: needs.prepare.outputs.individualMatrix != ''
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.individualMatrix) }}
     steps:
       - name: Checkout PR branch
@@ -58,7 +63,7 @@ jobs:
           mkdir -p ~/.gradle
           cp .github/runner-files/ci-gradle.properties ~/.gradle/gradle.properties
 
-      - name: Run source tests and build release artifacts
+      - name: Build release artifacts and generate the repository
         env:
-          CI_CHUNK_NUM: ${{ matrix.chunk }}
-        run: ./gradlew checkSource assembleRelease repo
+          ORG_GRADLE_PROJECT_sourceModules: ${{ matrix.modules }}
+        run: ./gradlew assembleRelease repo

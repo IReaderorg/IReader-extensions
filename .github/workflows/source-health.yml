@@ -1,62 +1,34 @@
-name: Source Health Check
+name: Build a source
 
 on:
   workflow_dispatch:
     inputs:
       source:
-        description: 'Module such as en/brightnovels or multisrc/readwn. Leave empty for all fixture suites.'
+        description: 'One module, such as en/noveldex or multisrc/readwn'
         type: string
-        required: false
-      flavor:
-        description: 'One product flavor, e.g. wuxiabox-en for multisrc/readwn'
-        type: string
-        required: false
-      live:
-        description: 'Also read one public chapter. Requires a single source.'
-        type: boolean
-        default: false
-      query:
-        description: 'Optional search term for the live sample'
-        type: string
-        required: false
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  validate:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Validate source module
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          [[ "$SOURCE" =~ ^[[:alnum:]_-]+/[[:alnum:]_-]+$ ]] || exit 2
+          test -f "sources/$SOURCE/build.gradle.kts"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run source tests
+      - name: Build release artifacts and generate the repository
         env:
-          SOURCE: ${{ inputs.source }}
-          FLAVOR: ${{ inputs.flavor }}
-          LIVE: ${{ inputs.live }}
-          QUERY: ${{ inputs.query }}
-        run: |
-          args=()
-          if [[ -n "$SOURCE" ]]; then
-            [[ "$SOURCE" =~ ^[[:alnum:]_-]+/[[:alnum:]_-]+$ ]] || exit 2
-            args+=("$SOURCE")
-          else
-            args+=(--all)
-          fi
-          if [[ -n "$FLAVOR" ]]; then args+=("--flavor=$FLAVOR"); fi
-          if [[ "$LIVE" == true ]]; then args+=(--live); fi
-          if [[ -n "$QUERY" ]]; then args+=("--query=$QUERY"); fi
-          python3 scripts/check_sources.py "${args[@]}"
-      - name: Save test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: source-test-results
-          path: sources/*/*/build/test-results/test*DebugUnitTest/*.xml
-          if-no-files-found: warn
-          retention-days: 7
+          ORG_GRADLE_PROJECT_sourceModules: ${{ inputs.source }}
+        run: ./gradlew assembleRelease repo
