@@ -83,28 +83,8 @@ abstract class ArchiveOfOurOwn(private val deps: Dependencies) : SourceFactory(d
             "Rating",
             arrayOf("Any", "Not Rated", "General Audiences", "Teen And Up Audiences", "Mature", "Explicit")
         ),
-        Filter.Group(
-            "Warnings",
-            listOf(
-                Filter.Check("Creator Chose Not To Use Archive Warnings"),
-                Filter.Check("Graphic Depictions Of Violence"),
-                Filter.Check("Major Character Death"),
-                Filter.Check("No Archive Warnings Apply"),
-                Filter.Check("Rape/Non-Con"),
-                Filter.Check("Underage")
-            )
-        ),
-        Filter.Group(
-            "Categories",
-            listOf(
-                Filter.Check("F/F"),
-                Filter.Check("F/M"),
-                Filter.Check("Gen"),
-                Filter.Check("M/M"),
-                Filter.Check("Multi"),
-                Filter.Check("Other")
-            )
-        ),
+        Filter.Group("Warnings", warningIds.keys.map { Filter.Check(it) }),
+        Filter.Group("Categories", categoryIds.keys.map { Filter.Check(it) }),
     )
 
     override fun getCommands(): CommandList = listOf(
@@ -118,30 +98,41 @@ abstract class ArchiveOfOurOwn(private val deps: Dependencies) : SourceFactory(d
     private val crossoverValues = arrayOf("", "T", "F")
     private val singleChapterValues = arrayOf("", "1", "0")
     private val ratingIds = arrayOf("", "9", "10", "11", "12", "13")
-    private val warningIds = arrayOf("14", "17", "18", "16", "19", "20")
-    private val categoryIds = arrayOf("116", "22", "21", "23", "2246", "24")
+    private val warningIds = mapOf(
+        "Creator Chose Not To Use Archive Warnings" to "14",
+        "Graphic Depictions Of Violence" to "17",
+        "Major Character Death" to "18",
+        "No Archive Warnings Apply" to "16",
+        "Rape/Non-Con" to "19",
+        "Underage" to "20",
+    )
+    private val categoryIds = mapOf(
+        "F/F" to "116", "F/M" to "22", "Gen" to "21",
+        "M/M" to "23", "Multi" to "2246", "Other" to "24",
+    )
 
     override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
         val query = filters.findInstance<Filter.Title>()?.value?.trim().orEmpty()
         val author = filters.findInstance<Filter.Author>()?.value?.trim().orEmpty()
         val sortIndex = filters.findInstance<Filter.Sort>()?.value?.index ?: 0
 
-        val selects = filters.filterIsInstance<Filter.Select>()
-        val completionIndex = selects.getOrNull(1)?.value ?: 0
-        val crossoverIndex = selects.getOrNull(2)?.value ?: 0
-        val singleChapterIndex = selects.getOrNull(3)?.value ?: 0
-        val ratingIndex = selects.getOrNull(4)?.value ?: 0
+        // The app may send only changed filters, in a different order.
+        val selects = filters.filterIsInstance<Filter.Select>().associateBy { it.name }
+        val completionIndex = selects["Completion"]?.value ?: 0
+        val crossoverIndex = selects["Crossover"]?.value ?: 0
+        val singleChapterIndex = selects["Single Chapter"]?.value ?: 0
+        val ratingIndex = selects["Rating"]?.value ?: 0
+        val groups = filters.filterIsInstance<Filter.Group>().associateBy { it.name }
+        val tags = groups["Tags / Text Fields"]?.filters.orEmpty()
+            .filterIsInstance<Filter.Text>().associate { it.name to it.value.trim() }
+        val fandoms = tags["Fandoms"].orEmpty()
+        val characters = tags["Characters"].orEmpty()
+        val relationships = tags["Relationships"].orEmpty()
+        val otherTags = tags["Additional Tags"].orEmpty()
+        val wordCount = tags["Word Count (e.g. 1000-50000, >1000, <5000)"].orEmpty()
 
-        val groups = filters.filterIsInstance<Filter.Group>()
-        val tagGroup = groups.getOrNull(0)?.filters.orEmpty()
-        val fandoms = (tagGroup.getOrNull(0) as? Filter.Text)?.value?.trim().orEmpty()
-        val characters = (tagGroup.getOrNull(1) as? Filter.Text)?.value?.trim().orEmpty()
-        val relationships = (tagGroup.getOrNull(2) as? Filter.Text)?.value?.trim().orEmpty()
-        val otherTags = (tagGroup.getOrNull(3) as? Filter.Text)?.value?.trim().orEmpty()
-        val wordCount = (tagGroup.getOrNull(4) as? Filter.Text)?.value?.trim().orEmpty()
-
-        val warningChecks = groups.getOrNull(1)?.filters?.filterIsInstance<Filter.Check>().orEmpty()
-        val categoryChecks = groups.getOrNull(2)?.filters?.filterIsInstance<Filter.Check>().orEmpty()
+        val warningChecks = groups["Warnings"]?.filters.orEmpty().filterIsInstance<Filter.Check>()
+        val categoryChecks = groups["Categories"]?.filters.orEmpty().filterIsInstance<Filter.Check>()
 
         val sortBy = if (query.isNotBlank() && sortIndex == 0) "_score" else sortValues.getOrElse(sortIndex) { "hits" }
         val completion = completionValues.getOrElse(completionIndex) { "" }
@@ -173,17 +164,11 @@ abstract class ArchiveOfOurOwn(private val deps: Dependencies) : SourceFactory(d
             param("work_search%5Bfreeform_names%5D", otherTags)
             param("work_search%5Brating_ids%5D", ratingId)
 
-            warningChecks.forEachIndexed { i, check ->
-                if (check.value == true) {
-                    append("&work_search%5Barchive_warning_ids%5D%5B%5D=")
-                    append(warningIds.getOrElse(i) { "" })
-                }
+            warningChecks.filter { it.value == true }.forEach { check ->
+                warningIds[check.name]?.let { param("work_search%5Barchive_warning_ids%5D%5B%5D", it) }
             }
-            categoryChecks.forEachIndexed { i, check ->
-                if (check.value == true) {
-                    append("&work_search%5Bcategory_ids%5D%5B%5D=")
-                    append(categoryIds.getOrElse(i) { "" })
-                }
+            categoryChecks.filter { it.value == true }.forEach { check ->
+                categoryIds[check.name]?.let { param("work_search%5Bcategory_ids%5D%5B%5D", it) }
             }
         }
 
@@ -358,7 +343,9 @@ abstract class ArchiveOfOurOwn(private val deps: Dependencies) : SourceFactory(d
                 else -> "$baseUrl/${chapter.key}"
             }
             val separator = if (url.contains("?")) "&" else "?"
-            client.get(requestBuilder(url + separator + "view_adult=true&view_full_work=true")).asJsoup()
+            // A full-work response contains multiple userstuff blocks. Selecting
+            // the first would return chapter one for every chapter request.
+            client.get(requestBuilder(url + separator + "view_adult=true")).asJsoup()
         }
 
         document.select(
