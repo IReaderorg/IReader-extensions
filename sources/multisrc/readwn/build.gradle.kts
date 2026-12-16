@@ -1,7 +1,7 @@
 listOf(
     Extension(
         name = "Readwn",
-        versionCode = 2,
+        versionCode = 3,
         libVersion = "2",
         lang = "en",
         description = "",
@@ -12,7 +12,7 @@ listOf(
     ),
     Extension(
         name = "Novelmt",
-        versionCode = 2,
+        versionCode = 3,
         libVersion = "2",
         lang = "en",
         description = "",
@@ -23,7 +23,7 @@ listOf(
     ),
     Extension(
         name = "Ltnovel",
-        versionCode = 2,
+        versionCode = 3,
         libVersion = "2",
         lang = "en",
         description = "",
@@ -34,7 +34,7 @@ listOf(
     ),
     Extension(
         name = "Wuxiabox",
-        versionCode = 1,
+        versionCode = 2,
         libVersion = "2",
         lang = "en",
         description = "",
@@ -45,7 +45,7 @@ listOf(
     ),
     Extension(
         name = "Wuxiafox",
-        versionCode = 1,
+        versionCode = 2,
         libVersion = "2",
         lang = "en",
         description = "",
@@ -56,7 +56,7 @@ listOf(
     ),
     Extension(
         name = "FanMTL",
-        versionCode = 1,
+        versionCode = 2,
         libVersion = "2",
         lang = "en",
         description = "",
@@ -67,7 +67,7 @@ listOf(
     ),
     Extension(
         name = "WuxiaSpot",
-        versionCode = 1,
+        versionCode = 2,
         libVersion = "2",
         lang = "en",
         description = "",
@@ -78,7 +78,7 @@ listOf(
     ),
     Extension(
         name = "WuxiaV",
-        versionCode = 1,
+        versionCode = 2,
         libVersion = "2",
         lang = "en",
         description = "",

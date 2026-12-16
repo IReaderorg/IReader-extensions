@@ -1,7 +1,7 @@
 listOf("en").map { lang ->
   Extension(
     name = "FreeWebNovel",
-    versionCode = 20,
+    versionCode = 21,
     libVersion = "2",
     lang = lang,
     description = "",

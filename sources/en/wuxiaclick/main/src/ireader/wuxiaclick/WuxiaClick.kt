@@ -1,309 +1,152 @@
 package ireader.wuxiaclick
 
+import com.fleeksoft.ksoup.Ksoup
 import io.ktor.client.request.get
-import io.ktor.client.request.headers
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.isSuccess
 import ireader.core.source.Dependencies
-import ireader.core.source.asJsoup
-import ireader.core.source.model.ChapterInfo
-import ireader.core.source.model.Command
-import ireader.core.source.model.CommandList
-import ireader.core.source.model.Filter
-import ireader.core.source.model.FilterList
-import ireader.core.source.model.MangaInfo
-import ireader.core.source.model.MangasPageInfo
 import ireader.core.source.SourceFactory
-import ireader.core.source.model.Listing
-import ireader.core.source.model.Page
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.intOrNull
+import ireader.core.source.findInstance
+import ireader.core.source.model.*
+import kotlinx.serialization.json.*
+import kotlin.time.Instant
 import tachiyomix.annotations.Extension
 
 @Extension
-abstract class WuxiaClick(deps: Dependencies) : SourceFactory(
-    deps = deps,
-) {
-    override val lang: String get() = "en"
-    override val baseUrl: String get() = "https://wuxia.click"
-    override val id: Long get() = 92
-    override val name: String get() = "WuxiaClick"
+abstract class WuxiaClick(deps: Dependencies) : SourceFactory(deps) {
+    override val lang = "en"
+    override val baseUrl = "https://wuxia.click"
+    override val id = 92L
+    override val name = "WuxiaClick"
 
-    private val apiUrl = "https://wuxiaworld.eu/api"
-    private val json = Json { ignoreUnknownKeys = true }
-    private val itemsPerPage = 20
+    private class Popular : Listing("Popular")
+    private class Latest : Listing("Latest")
+    private class Rating : Listing("Rating")
+
+    override fun getListings(): List<Listing> = listOf(Popular(), Latest(), Rating())
 
     override fun getFilters(): FilterList = listOf(
         Filter.Title(),
-        Filter.Sort(
-            "Sort By:",
-            arrayOf("Latest", "Popular", "Rating")
-        ),
+        Filter.Sort("Sort By:", arrayOf("Latest", "Popular", "Rating")),
     )
 
     override fun getCommands(): CommandList = listOf(
         Command.Detail.Fetch(),
-        Command.Content.Fetch(),
         Command.Chapter.Fetch(),
+        Command.Content.Fetch(),
     )
 
-    // Empty exploreFetchers - we override getMangaList instead
-    override val exploreFetchers: List<BaseExploreFetcher>
-        get() = listOf(
-            BaseExploreFetcher(
-                "Popular",
-                endpoint = "/",
-                selector = "a[href*='/novel/']",
-                nameSelector = "h5",
-                linkSelector = "a",
-                linkAtt = "href",
-                coverSelector = "img",
-                coverAtt = "src",
-                maxPage = 1,
-                addBaseUrlToLink = true
-            ),
+    private fun JsonObject.text(key: String): String =
+        (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+
+    private fun JsonObject.rows(key: String): List<JsonObject> =
+        (this[key] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+
+    // The public pages include the listing, table of contents and reader in their Next.js data.
+    private suspend fun properties(key: String, supplied: String? = null): JsonObject {
+        val html = if (!supplied.isNullOrBlank()) supplied else {
+            val response = client.get(requestBuilder(getAbsoluteUrl(key)))
+            check(response.status.isSuccess()) { "WuxiaClick returned HTTP ${response.status.value}" }
+            response.bodyAsText()
+        }
+        val data = Ksoup.parse(html).selectFirst("script#__NEXT_DATA__")?.data()
+            ?: error("WuxiaClick did not return a reader page")
+        return Json.parseToJsonElement(data).jsonObject["props"]?.jsonObject?.get("pageProps")?.jsonObject
+            ?: error("WuxiaClick page data is missing")
+    }
+
+    private fun JsonObject.manga(): MangaInfo? {
+        val slug = text("slug").ifBlank { return null }
+        val title = text("title").ifBlank { return null }
+        val coverKey = text("coverKey")
+        val cover = if (coverKey.isNotBlank()) {
+            "https://cdn.wuxiaworld.eu/$coverKey-480.webp"
+        } else {
+            text("coverOriginal").takeIf { it.startsWith("https://") }.orEmpty()
+        }
+        return MangaInfo(
+            key = "$baseUrl/novel/$slug",
+            title = title,
+            cover = cover,
+            author = (get("author") as? JsonObject)?.text("name").orEmpty().ifBlank { text("authorName") },
+            description = text("description"),
+            genres = rows("genres").map { it.text("name") }.filter { it.isNotBlank() },
+            status = when (text("status")) {
+                "COMPLETED" -> MangaInfo.COMPLETED
+                "ONGOING" -> MangaInfo.ONGOING
+                "HIATUS" -> MangaInfo.ON_HIATUS
+                else -> MangaInfo.UNKNOWN
+            },
         )
-
-    override val detailFetcher: Detail
-        get() = SourceFactory.Detail(
-            nameSelector = "h5",
-            coverSelector = "img",
-            coverAtt = "src",
-            descriptionSelector = "p",
-            authorBookSelector = "div",
-            categorySelector = "a",
-            statusSelector = "div"
-        )
-
-    override val chapterFetcher: Chapters
-        get() = SourceFactory.Chapters(
-            selector = "a",
-            nameSelector = "span",
-            linkSelector = "a",
-            linkAtt = "href",
-            reverseChapterList = false,
-            addBaseUrlToLink = true
-        )
-
-    override val contentFetcher: Content
-        get() = SourceFactory.Content(
-            pageTitleSelector = "h1",
-            pageContentSelector = "p"
-        )
-
-    // Override getMangaList to use API
-    override suspend fun getMangaList(
-        sort: Listing?,
-        page: Int
-    ): MangasPageInfo {
-        val offset = (page - 1) * itemsPerPage
-        val ordering = when (sort?.name) {
-            "Popular" -> "-views"
-            "Rating" -> "-rating"
-            else -> "-id" // Latest
-        }
-
-        return try {
-            val response = client.get("$apiUrl/novels?ordering=$ordering&limit=$itemsPerPage&offset=$offset") {
-                headers {
-                    append("Accept", "application/json")
-                    append("User-Agent", getUserAgent())
-                }
-            }
-            val jsonText = response.bodyAsText()
-            parseNovelListResponse(jsonText, page)
-        } catch (e: Exception) {
-            MangasPageInfo(emptyList(), false)
-        }
     }
 
-    override suspend fun getMangaList(
-        filters: FilterList,
-        page: Int
-    ): MangasPageInfo {
-        val query = filters.filterIsInstance<Filter.Title>().firstOrNull()?.value ?: ""
-        val sortFilter = filters.filterIsInstance<Filter.Sort>().firstOrNull()
-        val offset = (page - 1) * itemsPerPage
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        list(page, "", sort?.name?.lowercase() ?: "popular")
 
-        val ordering = when (sortFilter?.value?.index) {
-            1 -> "-views"  // Popular
-            2 -> "-rating" // Rating
-            else -> "-id"  // Latest
+    override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
+        val query = filters.findInstance<Filter.Title>()?.value.orEmpty().trim()
+        val sort = when (filters.findInstance<Filter.Sort>()?.value?.index) {
+            1 -> "popular"
+            2 -> "rating"
+            else -> "latest"
         }
-
-        return try {
-            val url = if (query.isNotBlank()) {
-                "$apiUrl/novels?search=$query&limit=$itemsPerPage&offset=$offset"
-            } else {
-                "$apiUrl/novels?ordering=$ordering&limit=$itemsPerPage&offset=$offset"
-            }
-
-            val response = client.get(url) {
-                headers {
-                    append("Accept", "application/json")
-                    append("User-Agent", getUserAgent())
-                }
-            }
-            val jsonText = response.bodyAsText()
-            parseNovelListResponse(jsonText, page)
-        } catch (e: Exception) {
-            MangasPageInfo(emptyList(), false)
-        }
+        return list(page, query, sort)
     }
 
-    private fun parseNovelListResponse(jsonText: String, page: Int): MangasPageInfo {
-        val jsonElement = json.parseToJsonElement(jsonText).jsonObject
-        val results = jsonElement["results"]?.jsonArray ?: return MangasPageInfo(emptyList(), false)
-        val hasNext = jsonElement["next"]?.jsonPrimitive?.content != null
-
-        val novels = results.map { element ->
-            val obj = element.jsonObject
-            val slug = obj["slug"]?.jsonPrimitive?.content ?: ""
-            val name = obj["name"]?.jsonPrimitive?.content ?: ""
-            val image = obj["image"]?.jsonPrimitive?.content ?: ""
-            val description = obj["description"]?.jsonPrimitive?.content ?: ""
-
-            MangaInfo(
-                key = "$baseUrl/novel/$slug",
-                title = name,
-                cover = image,
-                description = description
-            )
-        }
-
-        return MangasPageInfo(novels, hasNext)
+    private suspend fun list(page: Int, query: String, sort: String): MangasPageInfo {
+        val listing = (if (query.isBlank()) {
+            properties("/browse?order_by=$sort&page=$page")["listing"]
+        } else {
+            properties("/search/${query.encodeURLParameter()}?page=$page")["result"]
+        }) as? JsonObject ?: error("WuxiaClick did not return a listing")
+        val books = listing.rows("items").mapNotNull { it.manga() }
+        val current = listing.text("page").toIntOrNull() ?: page
+        val last = listing.text("totalPages").toIntOrNull() ?: current
+        return MangasPageInfo(books, books.isNotEmpty() && current < last)
     }
 
-    // Override getMangaDetails to use API
-    override suspend fun getMangaDetails(
-        manga: MangaInfo,
-        commands: List<Command<*>>
-    ): MangaInfo {
-        val slug = manga.key.substringAfterLast("/novel/").removeSuffix("/")
-
-        return try {
-            val response = client.get("$apiUrl/novels/$slug") {
-                headers {
-                    append("Accept", "application/json")
-                    append("User-Agent", getUserAgent())
-                }
-            }
-            val jsonText = response.bodyAsText()
-            val obj = json.parseToJsonElement(jsonText).jsonObject
-
-            val name = obj["name"]?.jsonPrimitive?.content ?: manga.title
-            val image = obj["image"]?.jsonPrimitive?.content ?: manga.cover
-            val description = obj["description"]?.jsonPrimitive?.content ?: ""
-            val author = obj["author"]?.jsonObject?.get("name")?.jsonPrimitive?.content ?: ""
-            val categories = obj["categories"]?.jsonArray?.mapNotNull {
-                it.jsonObject["name"]?.jsonPrimitive?.content
-            } ?: emptyList()
-
-            MangaInfo(
-                key = manga.key,
-                title = name,
-                cover = image,
-                description = description,
-                author = author,
-                genres = categories,
-                status = MangaInfo.UNKNOWN
-            )
-        } catch (e: Exception) {
-            manga
-        }
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
+        val props = properties(manga.key, commands.findInstance<Command.Detail.Fetch>()?.html)
+        val book = (props["novel"] as? JsonObject)?.manga() ?: error("WuxiaClick did not return a book")
+        return book.copy(key = manga.key, cover = book.cover.ifBlank { manga.cover })
     }
 
-    // Override getChapterList to use API
-    override suspend fun getChapterList(
-        manga: MangaInfo,
-        commands: List<Command<*>>
-    ): List<ChapterInfo> {
-        val slug = manga.key.substringAfterLast("/novel/").removeSuffix("/")
-
-        return try {
-            val response = client.get("$apiUrl/chapters/$slug") {
-                headers {
-                    append("Accept", "application/json")
-                    append("User-Agent", getUserAgent())
-                }
-            }
-            val jsonText = response.bodyAsText()
-            val jsonElement = json.parseToJsonElement(jsonText)
-
-            when (jsonElement) {
-                is JsonArray -> {
-                    jsonElement.mapIndexed { index, element ->
-                        val obj = element.jsonObject
-                        val chapterSlug = obj["novSlugChapSlug"]?.jsonPrimitive?.content ?: ""
-                        val title = obj["title"]?.jsonPrimitive?.content ?: "Chapter ${index + 1}"
-                        val chapterIndex = obj["index"]?.jsonPrimitive?.intOrNull?.toFloat()
-                            ?: (index + 1).toFloat()
-
-                        ChapterInfo(
-                            key = "$baseUrl/chapter/$chapterSlug",
-                            name = title,
-                            number = chapterIndex
-                        )
-                    }
-                }
-                else -> emptyList()
-            }
-        } catch (e: Exception) {
-            emptyList()
+    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
+        val first = properties(manga.key, commands.findInstance<Command.Chapter.Fetch>()?.html)
+        val slug = first["novel"]?.jsonObject?.text("slug").orEmpty().ifBlank {
+            manga.key.substringBefore('?').trimEnd('/').substringAfterLast('/')
         }
+        val toc = first["toc"]?.jsonObject ?: error("WuxiaClick did not return a chapter list")
+        val current = toc["range"]?.jsonObject?.text("page")?.toIntOrNull() ?: 1
+        val pages = toc.rows("ranges").mapNotNull { it.text("page").toIntOrNull() }.toSet() + current
+        val chapters = mutableListOf<ChapterInfo>()
+        for (page in pages.sorted()) {
+            val chunk = if (page == current) toc else {
+                val next = properties("/novel/$slug?page=$page")
+                next["toc"]?.jsonObject ?: error("WuxiaClick did not return chapter page $page")
+            }
+            // Position numbers can have gaps and differ from the translated title.
+            for (row in chunk.rows("items")) {
+                val number = row.text("number").toIntOrNull() ?: continue
+                chapters.add(ChapterInfo(
+                    key = "$baseUrl/chapter/$slug-$number",
+                    name = row.text("title").ifBlank { "Chapter $number" },
+                    number = number.toFloat(),
+                    dateUpload = Instant.parseOrNull(row.text("createdAt"))?.toEpochMilliseconds() ?: 0L,
+                ))
+            }
+        }
+        return chapters.distinctBy { it.key }.sortedBy { it.number }
     }
 
-
-    // Fetch chapter content from HTML page
-    override suspend fun getPageList(
-        chapter: ChapterInfo,
-        commands: List<Command<*>>
-    ): List<Page> {
-        return try {
-            val response = client.get(chapter.key) {
-                headers {
-                    append("Accept", "text/html")
-                    append("Referer", baseUrl)
-                    append("User-Agent", getUserAgent())
-                }
-            }
-            val html = response.bodyAsText()
-            val doc = html.asJsoup()
-
-            // Content is in div elements with id="chapterText"
-            val paragraphs = doc.select("#chapterText, [id=chapterText]")
-                .map { it.text() }
-                .filter { text ->
-                    text.isNotBlank() && text.length > 2
-                }
-
-            if (paragraphs.isNotEmpty()) {
-                paragraphs.toPage()
-            } else {
-                // Fallback to p tags
-                val fallback = doc.select("p")
-                    .map { it.text() }
-                    .filter { text ->
-                        text.isNotBlank() &&
-                        !text.contains("WuxiaClick", ignoreCase = true) &&
-                        text.length > 10
-                    }
-                if (fallback.isNotEmpty()) {
-                    fallback.toPage()
-                } else {
-                    listOf("Content not available").toPage()
-                }
-            }
-        } catch (e: Exception) {
-            listOf("Error loading content: ${e.message}").toPage()
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val props = properties(chapter.key, commands.findInstance<Command.Content.Fetch>()?.html)
+        val data = props["data"]?.jsonObject?.get("chapter")?.jsonObject
+            ?: error("WuxiaClick did not return a chapter")
+        return (data["paragraphs"] as? JsonArray).orEmpty().mapNotNull { element ->
+            val line = (element as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (line.isBlank()) null else Text(line)
         }
-    }
-
-    override fun getUserAgent(): String {
-        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
 }
