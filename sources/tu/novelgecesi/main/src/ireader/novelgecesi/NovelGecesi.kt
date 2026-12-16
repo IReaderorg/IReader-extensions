@@ -1,12 +1,16 @@
 package ireader.novelgecesi
 
+import com.fleeksoft.ksoup.Ksoup
+import com.fleeksoft.ksoup.nodes.Document
 import ireader.core.source.Dependencies
+import ireader.core.source.SourceFactory
+import ireader.core.source.findInstance
+import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.Command
 import ireader.core.source.model.CommandList
 import ireader.core.source.model.Filter
 import ireader.core.source.model.FilterList
 import ireader.core.source.model.MangaInfo
-import ireader.core.source.SourceFactory
 import tachiyomix.annotations.Extension
 
 @Extension
@@ -114,15 +118,18 @@ abstract class NovelGecesi(deps: Dependencies) : SourceFactory(
             }
         )
 
-    override val chapterFetcher: Chapters
-        get() = SourceFactory.Chapters(
-            selector = "div.episode-item",
-            nameSelector = "h3.episode-title",
-            linkSelector = "a.episode-link",
-            linkAtt = "href",
-            reverseChapterList = false,
-            addBaseUrlToLink = true
-        )
+    override suspend fun getChapterList(
+        manga: MangaInfo,
+        commands: List<Command<*>>
+    ): List<ChapterInfo> {
+        val seriesUrl = buildAbsoluteUrl(manga.key).substringBefore('#').substringBefore('?').trimEnd('/')
+        val supplied = commands.findInstance<Command.Chapter.Fetch>()?.html?.takeIf { it.isNotBlank() }
+        val detail = supplied?.let { Ksoup.parse(it) }
+            ?: getChapterListRequest(manga.copy(key = seriesUrl), commands)
+        return novelGecesiChapters(seriesUrl, detail) { url ->
+            getChapterListRequest(manga.copy(key = url), emptyList())
+        }
+    }
 
     override val contentFetcher: Content
         get() = SourceFactory.Content(
@@ -140,4 +147,50 @@ abstract class NovelGecesi(deps: Dependencies) : SourceFactory(
     override fun getUserAgent(): String {
         return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
+}
+
+private val chapterPage = Regex("""[?&]chaptersPage=(\d+)(?:[&#]|$)""")
+private val chapterNumber = Regex("""^Bölüm\s+(\d+(?:[.,]\d+)?)""", RegexOption.IGNORE_CASE)
+
+// The detail page only previews the first and last four episodes. Its "Tüm Bölümleri
+// Yükle" link leads to a separate, oldest-first index with 100 episodes per page.
+internal suspend fun novelGecesiChapters(
+    seriesUrl: String,
+    detail: Document,
+    fetch: suspend (String) -> Document
+): List<ChapterInfo> {
+    val chapters = linkedMapOf<String, ChapterInfo>()
+    val path = "/" + seriesUrl.substringAfterLast('/') + "/"
+    var document = detail
+    var page = 0
+    while (true) {
+        val hasNext = document.select("a[href*=chaptersPage]").any { link ->
+            chapterPage.find(link.attr("href"))?.groupValues?.get(1)?.toIntOrNull() == page + 1
+        }
+        if (page > 0 || !hasNext) {
+            val previousSize = chapters.size
+            for (link in document.select("a[href]")) {
+                val href = link.attr("href").substringBefore('#').substringBefore('?').trimEnd('/')
+                val episode = when {
+                    href.startsWith(path) -> href.removePrefix(path)
+                    href.startsWith("$seriesUrl/") -> href.removePrefix("$seriesUrl/")
+                    else -> continue
+                }
+                if (episode.isBlank() || '/' in episode) continue
+                val title = (link.selectFirst(".episode-title")?.text() ?: link.text()).trim()
+                val number = chapterNumber.find(title)?.groupValues?.get(1)?.replace(',', '.')?.toFloatOrNull()
+                if (number == null && !link.hasClass("episode-link")) continue
+                val key = "$seriesUrl/$episode"
+                chapters[key] = ChapterInfo(key = key, name = title, number = number ?: -1f)
+            }
+            check(page == 0 || chapters.size > previousSize) {
+                "Novel Gecesi returned no new chapters on page $page"
+            }
+        }
+        if (!hasNext) break
+        // Construct same-series URLs instead of following arbitrary links from the document.
+        page++
+        document = fetch("$seriesUrl?chaptersPage=$page")
+    }
+    return chapters.values.toList().asReversed()
 }
