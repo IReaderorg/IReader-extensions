@@ -14,6 +14,7 @@ import ireader.core.source.model.Command
 import ireader.core.source.model.CommandList
 import ireader.core.source.model.Filter
 import ireader.core.source.model.FilterList
+import ireader.core.source.model.Listing
 import ireader.core.source.model.MangaInfo
 import ireader.core.source.model.MangaInfo.Companion.COMPLETED
 import ireader.core.source.model.MangaInfo.Companion.ONGOING
@@ -22,11 +23,61 @@ import ireader.core.source.model.Page
 import ireader.core.source.model.Text
 import tachiyomix.annotations.Extension
 
+private const val SUNOVELS_URL = "https://sunovels.com"
+
+// The server renders placeholder.gif on cards and supplies their images in Next.js page data.
+private val sunovelsCover = Regex(
+    """"href"\s*:\s*"(/novel/[^"]+)"[^}]{0,200}?"src"\s*:\s*"(/uploads/[^"]+)""""
+)
+
+private fun sunovelsUrl(path: String): String = when {
+    path.startsWith("https://") || path.startsWith("http://") -> path
+    path.startsWith("//") -> "https:$path"
+    path.startsWith("/") -> SUNOVELS_URL + path
+    else -> ""
+}
+
+internal fun parseSunovelsList(doc: Document): MangasPageInfo {
+    val covers = doc.select("script").asSequence()
+        .flatMap { sunovelsCover.findAll(it.data().replace("\\\"", "\"")) }
+        .associate { it.groupValues[1] to it.groupValues[2] }
+
+    val novels = doc.select("li.list-item a[href*='/novel/']").mapNotNull { link ->
+        val title = link.selectFirst("h4, h3")?.text()?.trim().orEmpty()
+        val key = sunovelsUrl(link.attr("href"))
+        if (key.isBlank() || title.isBlank()) return@mapNotNull null
+        val image = link.selectFirst("img")
+        val cover = sequenceOf(image?.attr("data-src"), image?.attr("src"), covers[key.removePrefix(SUNOVELS_URL)])
+            .filterNotNull().map(::sunovelsUrl)
+            .firstOrNull { it.isNotBlank() && !it.substringBefore('?').endsWith("/placeholder.gif") }
+        MangaInfo(key = key, title = title, cover = cover.orEmpty())
+    }
+    val next = doc.selectFirst("ul.pagination li.next:not(.disabled) a[aria-disabled=false]") != null
+    return MangasPageInfo(novels, novels.isNotEmpty() && next)
+}
+
+internal fun sunovelsChapterPages(doc: Document): Int =
+    doc.select("ul.pagination a[aria-label^=Page]").mapNotNull { it.text().trim().toIntOrNull() }
+        .maxOrNull() ?: 1
+
+internal fun parseSunovelsChapters(doc: Document, slug: String): List<ChapterInfo> =
+    doc.select("ul.chaptersList a[href]").mapNotNull { link ->
+        val url = sunovelsUrl(link.attr("href"))
+        if (!url.startsWith("$SUNOVELS_URL/novel/$slug/")) return@mapNotNull null
+        val name = link.attr("title").trim().ifBlank {
+            link.selectFirst("strong.chapter-title")?.text()?.trim().orEmpty()
+        }
+        if (name.isBlank()) return@mapNotNull null
+        val number = url.substringBefore('?').trimEnd('/').substringAfterLast('/').toFloatOrNull()
+            ?: ChapterInfo.extractChapterNumber(name)
+        ChapterInfo(key = url, name = name, number = number)
+    }
+
 @Extension
 abstract class Sunovels(deps: Dependencies) : SourceFactory(deps = deps) {
 
     override val lang: String get() = "ar"
-    override val baseUrl: String get() = "https://sunovels.com"
+    override val baseUrl: String get() = SUNOVELS_URL
     override val id: Long get() = 42
     override val name: String get() = "Sunovels"
 
@@ -68,25 +119,8 @@ abstract class Sunovels(deps: Dependencies) : SourceFactory(deps = deps) {
         Command.Chapter.Fetch(),
     )
 
-    override val exploreFetchers: List<BaseExploreFetcher>
-        get() = listOf(
-            BaseExploreFetcher(
-                key = "Latest", endpoint = "/library",
-                selector = "li.list-item", nameSelector = "h4, h3",
-                linkSelector = "a[href*='/novel/']", linkAtt = "href",
-                coverSelector = "img", coverAtt = "src",
-                addBaseUrlToLink = true, addBaseurlToCoverLink = false,
-                maxPage = 1, onCover = { _, _ -> "" }
-            ),
-            BaseExploreFetcher(
-                key = "Search", endpoint = "/search?title={query}",
-                selector = "li.list-item", nameSelector = "h4, h3",
-                linkSelector = "a[href*='/novel/']", linkAtt = "href",
-                coverSelector = "img", coverAtt = "src",
-                addBaseUrlToLink = true, addBaseurlToCoverLink = false,
-                type = Type.Search, onCover = { _, _ -> "" }
-            )
-        )
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        getMangaList(filters = emptyList(), page = page)
 
     override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
         val query = filters.findInstance<Filter.Title>()?.value
@@ -94,7 +128,7 @@ abstract class Sunovels(deps: Dependencies) : SourceFactory(deps = deps) {
             return try {
                 val encoded = java.net.URLEncoder.encode(query, "UTF-8")
                 val doc = client.get(requestBuilder("$baseUrl/search?title=$encoded")).asJsoup()
-                parseNovelList(doc)
+                parseSunovelsList(doc)
             } catch (e: Exception) {
                 Log.error { "Search error: ${e.message}" }
                 MangasPageInfo(emptyList(), false)
@@ -104,34 +138,17 @@ abstract class Sunovels(deps: Dependencies) : SourceFactory(deps = deps) {
         val status = statusMap[selects.getOrNull(0)?.value ?: 0] ?: ""
         val category = categoryMap[selects.getOrNull(1)?.value ?: 0] ?: ""
         val url = buildString {
-            append("$baseUrl/library?")
+            append("$baseUrl/library?page=${page - 1}")
             if (category.isNotBlank()) append("&category=$category")
             if (status.isNotBlank()) append("&status=$status")
-            append("&page=${page - 1}")
         }
         return try {
             val doc = client.get(requestBuilder(url)).asJsoup()
-            parseNovelList(doc)
+            parseSunovelsList(doc)
         } catch (e: Exception) {
             Log.error { "Library error: ${e.message}" }
             MangasPageInfo(emptyList(), false)
         }
-    }
-
-    private fun parseNovelList(doc: Document): MangasPageInfo {
-        val novels = doc.select("li.list-item a[href*='/novel/']").mapNotNull { el ->
-            val title = el.selectFirst("h4")?.text()?.trim()
-                ?: el.selectFirst("h3")?.text()?.trim()
-                ?: return@mapNotNull null
-            if (title.isBlank()) return@mapNotNull null
-            val href = el.attr("href")
-            if (href.isBlank()) return@mapNotNull null
-            MangaInfo(
-                key = if (href.startsWith("http")) href else "$baseUrl$href",
-                title = title, cover = ""
-            )
-        }
-        return MangasPageInfo(novels, novels.isNotEmpty())
     }
 
     // ── Detail ───────────────────────────────────────────────
@@ -201,38 +218,26 @@ abstract class Sunovels(deps: Dependencies) : SourceFactory(deps = deps) {
         manga: MangaInfo,
         commands: List<Command<*>>
     ): List<ChapterInfo> {
-        val chapterFetch = commands.findInstance<Command.Chapter.Fetch>()
-        if (chapterFetch != null && chapterFetch.html.isNotBlank()) {
-            val chapters = parseChaptersFromHtml(chapterFetch.html.asJsoup(), manga)
-            if (chapters.isNotEmpty()) return chapters
-        }
-
         return try {
-            val novelSlug = manga.key.substringAfter("/novel/", "").substringBefore("?")
-            val allChapters = mutableListOf<ChapterInfo>()
+            val slug = manga.key.substringAfter("/novel/", "").substringBefore('?').trim('/')
+            if (slug.isBlank()) return emptyList()
+            val captured = commands.findInstance<Command.Chapter.Fetch>()?.html
+                ?.takeIf { it.isNotBlank() }?.asJsoup()
+            // The ordinary detail page only links to the first and latest chapters.
+            val firstDoc = captured?.takeIf {
+                it.selectFirst("ul.chaptersList a[href]") != null &&
+                    (it.selectFirst("ul.pagination a[aria-current=page]")?.text() ?: "1") == "1"
+            } ?: fetchChaptersPageDoc(slug, 0)
+            val chapters = parseSunovelsChapters(firstDoc, slug).associateBy { it.key }.toMutableMap()
 
-            // Fetch first page and determine total pages
-            val firstDoc = fetchChaptersPageDoc(novelSlug, 0)
-            allChapters.addAll(parseChaptersFromHtml(firstDoc, manga))
-
-            val totalPages = firstDoc.select("ul.pagination li a[aria-label*=Page]").map {
-                it.attr("aria-label").replace(Regex("[^0-9]"), "").trim()
-            }.mapNotNull { it.toIntOrNull() }.maxOrNull() ?: 1
-
-            // Fetch remaining pages
-            val maxPages = minOf(totalPages, 50)
-            for (page in 1 until maxPages) {
-                try {
-                    val doc = fetchChaptersPageDoc(novelSlug, page)
-                    val chapters = parseChaptersFromHtml(doc, manga)
-                    if (chapters.isEmpty()) break
-                    allChapters.addAll(chapters)
-                } catch (e: Exception) {
-                    Log.error { "Error fetching chapters page $page: ${e.message}" }
-                }
+            // Page labels are one-based, while the URL takes a zero-based page index.
+            for (page in 1 until sunovelsChapterPages(firstDoc)) {
+                val size = chapters.size
+                val doc = fetchChaptersPageDoc(slug, page)
+                parseSunovelsChapters(doc, slug).forEach { chapters[it.key] = it }
+                if (chapters.size == size) break
             }
-
-            allChapters.distinctBy { it.key }.sortedBy { it.number }
+            chapters.values.sortedBy { it.number }
         } catch (e: Exception) {
             Log.error { "Chapter list error: ${e.message}" }
             emptyList()
@@ -244,51 +249,6 @@ abstract class Sunovels(deps: Dependencies) : SourceFactory(deps = deps) {
         val response = client.get(requestBuilder(url))
         val body = response.bodyAsText()
         return Ksoup.parse(body)
-    }
-
-    private fun parseChaptersFromHtml(doc: Document, manga: MangaInfo): List<ChapterInfo> {
-        val chapters = mutableListOf<ChapterInfo>()
-        val novelSlug = manga.key.substringAfter("/novel/", "").substringBefore("?")
-
-        // Chapters are in <a title="X الفصل" href="/novel/slug/N"> inside <ul class="chaptersList">
-        doc.select("a[title][href*='/novel/$novelSlug/']").forEach { el ->
-            val title = el.attr("title").trim()
-            val href = el.attr("href")
-            if (title.isBlank() || href.isBlank()) return@forEach
-
-            val fullUrl = if (href.startsWith("http")) href else "$baseUrl$href"
-            if (chapters.any { it.key == fullUrl }) return@forEach
-
-            val name = title.ifBlank { el.text().trim() }
-            if (name.isBlank()) return@forEach
-
-            // Extract number from URL slug (more reliable than from Arabic title)
-            val slug = href.substringAfterLast("/")
-            val number = slug.replace(Regex("[^0-9].*"), "").toFloatOrNull()
-                ?: ChapterInfo.extractChapterNumber(name)
-            chapters.add(ChapterInfo(name = name, key = fullUrl, number = number))
-        }
-
-        // Fallback: look for <strong class="chapter-title"> elements
-        if (chapters.isEmpty()) {
-            doc.select("a[href*='/novel/$novelSlug/']").forEach { el ->
-                val name = el.selectFirst("strong.chapter-title")?.text()?.trim()
-                    ?: el.attr("title").trim()
-                    ?: el.text().trim()
-                val href = el.attr("href")
-                if (name.isBlank() || href.isBlank()) return@forEach
-
-                val fullUrl = if (href.startsWith("http")) href else "$baseUrl$href"
-                if (chapters.any { it.key == fullUrl }) return@forEach
-
-                val slug = href.substringAfterLast("/")
-                val number = slug.replace(Regex("[^0-9].*"), "").toFloatOrNull()
-                    ?: ChapterInfo.extractChapterNumber(name)
-                chapters.add(ChapterInfo(name = name, key = fullUrl, number = number))
-            }
-        }
-
-        return chapters.distinctBy { it.key }.sortedBy { it.number }
     }
 
     // ── Content ──────────────────────────────────────────────

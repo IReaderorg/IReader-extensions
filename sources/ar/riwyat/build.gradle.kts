@@ -1,7 +1,7 @@
 listOf("ar").map { lang ->
   Extension(
     name = "Riwyat",
-    versionCode = 13,
+    versionCode = 14,
     libVersion = "2",
     lang = lang,
     description = "",

@@ -178,10 +178,8 @@ abstract class NovelParadise(private val deps: Dependencies) : SourceFactory(
     // ── listings ────────────────────────────────────────────────────────────────
     override fun getFilters(): FilterList = listOf(Filter.Title())
 
-    // No WebView Fetch commands: they forced the app to open a hidden browser for every
-    // page (where Cloudflare could still end up showing a block page). The HTML is now
-    // fetched through the proxy in fetchPage(), with the hidden cloudflareClient as fallback.
-    override fun getCommands(): CommandList = emptyList()
+    // Enable the chapter-list capture button on a loaded book page in IReader's WebView.
+    override fun getCommands(): CommandList = listOf(Command.Chapter.Fetch())
 
     // Real home sections (verified on-device, v2.18): the lightnovel home page has 4 content
     // sections — "اخر التحديثات" (latest updated, 54 series), "اجدد الروايات" (newly added,
@@ -488,154 +486,46 @@ abstract class NovelParadise(private val deps: Dependencies) : SourceFactory(
     }
 
     override val chapterFetcher: Chapters = SourceFactory.Chapters(
-        // 2026 theme: <section class="chapter-list"><a class="chapter-row" href=…>
-        //            <span>102 - title</span><time>date</time></a>
-        selector = "section.chapter-list a.chapter-row, .eplisterfull ul li, .eplister ul li, ul.list-chapters li",
+        selector = PARADISE_CHAPTER_ROWS,
         nameSelector = "span, .epl-num, a.chapternum",
         linkSelector = null,
         linkAtt = "href",
         uploadDateSelector = "time",
-        onLink = { url -> canonical(absolute(url)) },
+        onLink = { url -> canonical(url) },
     )
 
-    /**
-     * Fetch the chapter list from the detail page. The lightnovel theme puts chapters in an
-     * `.eplister` list, but like the grid, the live DOM may differ — so if the named list
-     * yields nothing we extract chapter links directly, then diagnose the structure on-device.
-     */
+    override fun chaptersParse(document: Document): List<ChapterInfo> =
+        novelParadiseChapters(document, ::canonical)
+
     override suspend fun getChapterList(
         manga: MangaInfo,
         commands: List<Command<*>>,
     ): List<ChapterInfo> {
-        diag("CHL START key=${manga.key}")
-
-        // 1) Pre-fetched HTML (WebView) command, if the app actually hands one over.
-        //    Log EVERYTHING so we can see what the WebView saw, even on the empty path.
-        commands.findInstance<Command.Chapter.Fetch>()?.let { cmd ->
-            diag("  CHL cmd Chapter.Fetch: url=${cmd.url.take(140).ifBlank { "<none>" }} html=${cmd.html.length}B")
-            if (cmd.html.isNotBlank()) {
-                diagChaptersDoc("  [cmd] ", cmd.html)
-                val chapters = cleanChapters(chaptersParse(Ksoup.parse(cmd.html)))
-                if (chapters.isNotEmpty()) {
-                    diag("  CHL returns ${chapters.size} via [cmd] fetcher")
-                    return applyChapterSorting(chapters)
-                }
-                val fallback = chapterLinksFromDoc(Ksoup.parse(cmd.html))
-                if (fallback.isNotEmpty()) {
-                    diag("  CHL returns ${fallback.size} via [cmd] link-fallback")
-                    return applyChapterSorting(fallback)
-                }
-                diagnoseHtml(cmd.html)
-                diag("  CHL [cmd] html parsed 0 chapters — continuing to direct fetch")
-            }
+        val bookUrl = manga.key.trimEnd('/') + "/"
+        fun parse(html: String): List<ChapterInfo> {
+            if (html.isBlank()) return emptyList()
+            return applyChapterSorting(chaptersParse(Ksoup.parse(html, bookUrl)))
         }
 
-        // 2) Direct fetch of the detail page (the normal path when no command is set).
-        return try {
-            // The CF challenge door may need a moment — retry a few times when the page comes
-            // back as a bare challenge stub (no real <a> links) so we don't show 0 chapters.
-            var html = ""
-            for (attempt in 1..3) {
-                diag("  CHL direct fetch ${manga.key} (try $attempt) …")
-                html = fetchPage(manga.key, CONTENT_MARKER_SELECTOR)
-                diagChaptersDoc("  [drt] ", html)
-                if (html.isNotBlank() && challengeStubOnly(html)) {
-                    diag("  [drt] challenge stub; waiting for CF bypass before retry…")
-                    kotlinx.coroutines.delay(1_500L)
-                    continue
-                }
-                break
-            }
-            // Share the warm body with getMangaDetailsRequest, which is frequently cancelled
-            // a few ms later by the app's navigation teardown and would otherwise show nothing.
-            if (html.length > 5_000) lastDetailHtml[manga.key] = html
+        val captured = commands.findInstance<Command.Chapter.Fetch>()?.html.orEmpty()
+        val capturedChapters = parse(captured)
+        if (capturedChapters.isNotEmpty()) return capturedChapters
 
-            val doc = Ksoup.parse(html)
-
-            val chapters = cleanChapters(chaptersParse(doc))
-            if (chapters.isNotEmpty()) {
-                diag("  CHL returns ${chapters.size} via [drt] fetcher")
-                return applyChapterSorting(chapters)
-            }
-
-            // Fallback: every real chapter is an <a> whose href contains /chapter-N/.
-            val fallback = chapterLinksFromDoc(doc)
-            if (fallback.isEmpty()) {
-                if (html.isNotBlank() && challengeStubOnly(html)) {
-                    diag("  CHL: page is still a CF stub — returning empty (cached?)")
-                } else {
-                    diagnoseHtml(html)
-                    diag("  CHL EMPTY on ${manga.key}")
-                }
-            } else {
-                diag("  CHL returns ${fallback.size} via [drt] link-fallback")
-            }
-            applyChapterSorting(fallback)
+        // Refresh normally. A failed second request should not discard a usable detail page.
+        val html = try {
+            fetchPage(manga.key, CONTENT_MARKER_SELECTOR)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            diag("  CHL error on ${manga.key}: ${e.message}")
-            emptyList()
+            diag("Chapter list request failed: " + e.message)
+            ""
         }
-    }
-
-    /** True when [html] is a Cloudflare/Turnstile stub rather than a real page: it has no <a> anchors. */
-    private fun challengeStubOnly(html: String): Boolean {
-        if (html.isBlank()) return false
-        return try {
-            Ksoup.parse(html).selectFirst("a[href]") == null
-        } catch (e: Exception) {
-            true
+        val chapters = parse(html)
+        if (chapters.isNotEmpty()) {
+            lastDetailHtml[manga.key] = html
+            return chapters
         }
-    }
-
-    /**
-     * Extract every real chapter link (`a[href*='/chapter-N/']`) from [doc] as [ChapterInfo].
-     */
-    private fun chapterLinksFromDoc(doc: Document): List<ChapterInfo> =
-        doc.select("a[href*='$CHAPTER_KEY']").mapNotNull { a ->
-            val raw = a.attr("href").trim().let { if (it.isBlank()) a.absUrl("href") else it }
-            if (raw.isBlank() || !raw.contains(CHAPTER_KEY)) return@mapNotNull null
-            val href = canonical(absolute(raw))
-            val name = a.text().trim()
-            val title = if (name.isBlank() || name.length < 2) {
-                href.substringAfterLast("/").replace('-', ' ').trim()
-            } else cleanChapterName(name)
-            ChapterInfo(key = href, name = title)
-        }.distinctBy { it.key }
-
-    /** Apply [cleanChapterName] to every chapter, whichever parser produced it. */
-    private fun cleanChapters(chapters: List<ChapterInfo>): List<ChapterInfo> =
-        chapters.map { it.copy(name = cleanChapterName(it.name)) }
-
-    /**
-     * Strip the publish date that the theme renders inside the chapter <a> next to the title
-     * ("الفصل 12  2024-05-20" / "الفصل 1 · 20 يوليو 2024"). Normalises Arabic-Indic digits
-     * (٢٠٢٤-٠٥-٢٠) to ASCII first, then removes trailing (and leading) date+optional time from
-     * both the title and the whole list, whichever parser produced the chapters.
-     */
-    private fun cleanChapterName(name: String): String {
-        var t = normalizedDigits(name).trim()
-        // Trailing numeric date (+ optional time). The theme GLUES the date to the title with
-        // NO separator (logcat-proven: "الظهور الإلهي2025-12-12 04:29"), but it can also be
-        // separated by a space / '+'; allow ZERO or more separator chars. Requiring a 4-digit
-        // year keeps this safe — no real Arabic chapter title ends in YYYY-MM-DD itself.
-        // Also covers "… 2024-05-20", "… 20/05/2024 14:30", "…+2026-09-14 10:50".
-        t = t.replace(
-            Regex("""(?:[\s +·:،,/\-]*)(?:20\d{2}[\-/.]\d{1,2}[\-/.]\d{1,2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?\s*$"""),
-            ""
-        )
-        // Tidy leftovers from the removal ("الفصل 12 -", "الفصل 12 ·").
-        t = t.replace(Regex("""[\s·\-:,/—]+\s*$"""), "").trim()
-        // Trailing named-month date (Arabic/English): "… 20 يوليو 2024" / "… July 2, 2024"
-        t = t.replace(
-            Regex("""[\s +]+(?:\d{1,2}[\s .,]+\p{L}+[\s .]+\d{2,4}|\p{L}+[\s ]+\d{1,2}[\s .,]*\d{2,4})(?:\s+\d{1,2}:\d{2})?\s*$"""),
-            ""
-        ).trim()
-        // Leading date (nicknames like "2024-05-20 · الفصل 1" / "20 يوليو 2024 · …")
-        t = t.replace(
-            Regex("""^(?:\d{1,2}[\-/.]\d{1,2}[\-/.]\d{2,4}|\d{2,4}[\-/.]\d{1,2}[\-/.]\d{1,2}|\d{1,2}[\s +.,]+\p{L}+[\s .]+\d{2,4}|\p{L}+[\s +]+\d{1,2}[\s +.,]*\d{2,4})(?:\s+\d{1,2}:\d{2})?[\s ·]+\s*"""),
-            ""
-        ).trim()
-        return t.ifBlank { name }
+        return parse(lastDetailHtml[manga.key].orEmpty())
     }
 
     /**
@@ -679,17 +569,6 @@ abstract class NovelParadise(private val deps: Dependencies) : SourceFactory(
     private fun normalizedTitle(title: String): String = title.lowercase().trim()
         .replace(Regex("[\\s\\p{Punct}]+"), " ")
         .trim()
-
-    /** Map Arabic-Indic (٠-٩) and Persian (۰-۹) digits to ASCII so date regexes match. */
-    private fun normalizedDigits(s: String): String = buildString(s.length) {
-        s.forEach { c ->
-            when (c) {
-                in '٠'..'٩' -> append('0' + (c - '٠'))
-                in '۰'..'۹' -> append('0' + (c - '۰'))
-                else -> append(c)
-            }
-        }
-    }
 
     /**
      * Fingerprint a chapter-list body so we can tell what the WebView actually delivered:

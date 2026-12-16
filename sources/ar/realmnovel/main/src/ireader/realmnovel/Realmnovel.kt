@@ -30,6 +30,20 @@ import tachiyomix.annotations.GenerateTests
 import tachiyomix.annotations.TestExpectations
 import tachiyomix.annotations.TestFixture
 
+private const val REALM_CHAPTER_SELECTOR = "a.chapter-row[href]:not(.is-locked)"
+
+internal fun realmNovelChapters(document: Document, absoluteUrl: (String) -> String): List<ChapterInfo> =
+    document.select(REALM_CHAPTER_SELECTOR).mapNotNull { row ->
+        val href = row.attr("href").trim()
+        val number = href.substringBefore('?').trimEnd('/').substringAfterLast("/chapter/", "")
+            .toIntOrNull() ?: return@mapNotNull null
+        ChapterInfo(
+            key = absoluteUrl(href),
+            name = "الفصل $number",
+            number = number.toFloat(),
+        )
+    }.distinctBy { it.key }
+
 @Extension
 @AutoSourceId(seed = "RealmNovel")
 @GenerateTests(
@@ -43,11 +57,12 @@ import tachiyomix.annotations.TestFixture
     chapterUrl = "https://realmnovel.com/novel/69edb1e4d53949a7ab4927eb/chapter/1",
     expectedTitle = "إله الشعب: التضحية بتريليونات من أجل الصعود",
     expectedAuthor = "",
-    expectedMinChapters = 930,
+    // The public fixture contains 50 readable rows and 150 locked previews.
+    expectedMinChapters = 50,
 )
 @TestExpectations(
     minLatestNovels = 10,
-    minChapters = 930,
+    minChapters = 50,
 )
 abstract class RealmNovel(private val deps: Dependencies) : SourceFactory(deps = deps) {
 
@@ -151,26 +166,12 @@ abstract class RealmNovel(private val deps: Dependencies) : SourceFactory(deps =
 
     override val chapterFetcher: Chapters
         get() = SourceFactory.Chapters(
-            selector = "a.chapter-row",
+            selector = REALM_CHAPTER_SELECTOR,
             reverseChapterList = true,
         )
 
-    override fun chaptersParse(document: Document): List<ChapterInfo> {
-        return document.select("a.chapter-row")
-            .mapNotNull { element ->
-                runCatching {
-                    val key = element.attr("href").trim()
-                        ?: return@runCatching null
-                    val number = key.substringAfterLast("/chapter/").toIntOrNull()
-                        ?: return@runCatching null
-                    ChapterInfo(
-                        key = buildAbsoluteUrl(key),
-                        name = "الفصل $number",
-                        number = number.toFloat(),
-                    )
-                }.getOrNull()
-            }
-    }
+    override fun chaptersParse(document: Document): List<ChapterInfo> =
+        realmNovelChapters(document) { buildAbsoluteUrl(it) }
 
     override val contentFetcher: Content
         get() = SourceFactory.Content(
