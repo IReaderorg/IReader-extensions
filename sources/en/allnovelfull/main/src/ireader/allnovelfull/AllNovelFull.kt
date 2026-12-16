@@ -1,109 +1,118 @@
 package ireader.allnovelfull
 
+import com.fleeksoft.ksoup.Ksoup
+import com.fleeksoft.ksoup.nodes.Document
 import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.encodeURLParameter
 import ireader.core.source.Dependencies
-import ireader.core.source.asJsoup
+import ireader.core.source.SourceFactory
+import ireader.core.source.findInstance
+import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.Command
 import ireader.core.source.model.CommandList
 import ireader.core.source.model.Filter
 import ireader.core.source.model.FilterList
+import ireader.core.source.model.Listing
 import ireader.core.source.model.MangaInfo
-import ireader.core.source.SourceFactory
-import com.fleeksoft.ksoup.nodes.Document
+import ireader.core.source.model.MangasPageInfo
+import ireader.core.source.model.Page
+import ireader.core.source.model.Text
 import tachiyomix.annotations.Extension
 
+/** allnovelfull.com now redirects to NOVGO. Saved links still use the old host. */
 @Extension
-abstract class AllNovelFull(private val deps: Dependencies) : SourceFactory(
-    deps = deps,
-) {
+abstract class AllNovelFull(deps: Dependencies) : SourceFactory(deps) {
+    override val lang = "en"
+    override val name = "AllNovelFull"
+    override val baseUrl = "https://novgo.net"
+    override val id: Long get() = 36
 
-    override val lang: String
-        get() = "en"
-    override val baseUrl: String
-        get() = "https://allnovelfull.com"
-    override val id: Long
-        get() = 36
-    override val name: String
-        get() = "AllNovelFull"
-
-    override fun getFilters(): FilterList = listOf(
-        Filter.Title(),
+    override fun getFilters(): FilterList = listOf(Filter.Title())
+    override fun getCommands(): CommandList = listOf(
+        Command.Detail.Fetch(), Command.Chapter.Fetch(), Command.Content.Fetch(),
     )
+    override fun getListings(): List<Listing> = listOf(Popular(), Latest())
+    private class Popular : Listing("Popular")
+    private class Latest : Listing("Latest")
 
-    override fun getCommands(): CommandList {
-        return listOf(
-            Command.Detail.Fetch(),
-            Command.Chapter.Fetch(),
-            Command.Content.Fetch(),
+    private fun url(value: String): String {
+        val path = value.trim().replace(
+            Regex("""^(?:https?:)?//(?:www\.)?(?:allnovelfull\.com|novgo\.net)/""", RegexOption.IGNORE_CASE),
+            "/",
+        )
+        require(path.isNotBlank() && !path.startsWith("//") && "://" !in path) { "Invalid AllNovelFull link" }
+        return "$baseUrl/${path.trimStart('/')}"
+    }
+
+    private suspend fun document(key: String, html: String? = null): Document {
+        val address = url(key)
+        val body = html?.takeIf { it.isNotBlank() } ?: client.get(requestBuilder(address)).bodyAsText()
+        return Ksoup.parse(body, address)
+    }
+
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        list(if (sort is Latest) "/latest-release-novel" else "/most-popular", page)
+
+    override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
+        val title = filters.findInstance<Filter.Title>()?.value.orEmpty().trim()
+        return if (title.isBlank()) getMangaList(null, page)
+        else list("/search?keyword=${title.encodeURLParameter()}", page)
+    }
+
+    private suspend fun list(endpoint: String, page: Int): MangasPageInfo {
+        val separator = if ('?' in endpoint) '&' else '?'
+        val doc = document(if (page > 1) "$endpoint${separator}page=$page" else endpoint)
+        val books = doc.select("div.ul-list1 div.li-row").mapNotNull { row ->
+            val link = row.selectFirst("div.txt h3 a[href]") ?: return@mapNotNull null
+            val title = link.attr("title").ifBlank { link.text() }
+            if (title.isBlank() || link.attr("href").isBlank()) return@mapNotNull null
+            MangaInfo(key = url(link.attr("href")), title = title, cover = row.select("div.pic img").attr("abs:src"))
+        }
+        val next = doc.select("a[href]").any { it.attr("href").endsWith("${separator}page=${page + 1}") }
+        return MangasPageInfo(books.distinctBy { it.key }, books.isNotEmpty() && next)
+    }
+
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
+        val doc = document(manga.key, commands.findInstance<Command.Detail.Fetch>()?.html)
+        return manga.copy(
+            title = doc.select("div.m-desc h1.tit").text().ifBlank { manga.title },
+            cover = doc.select("div.m-book1 div.pic img").attr("abs:src").ifBlank { manga.cover },
+            description = doc.select("div.inner p").eachText().joinToString("\n"),
+            author = doc.selectFirst("div.right a.a1")?.text().orEmpty(),
+            genres = doc.select("[title=Genre] + .right a").eachText(),
+            status = when (doc.select("[title=Status] + .right").text().lowercase()) {
+                "complete", "completed" -> MangaInfo.COMPLETED
+                "ongoing" -> MangaInfo.ONGOING
+                else -> manga.status
+            },
         )
     }
 
-    override val exploreFetchers: List<BaseExploreFetcher>
-        get() = listOf(
-            BaseExploreFetcher(
-                "Trending",
-                endpoint = "/most-popular?page={page}",
-                selector = ".list-truyen .row",
-                nameSelector = "h3.truyen-title > a",
-                coverSelector = "img.cover",
-                coverAtt = "src",
-                addBaseurlToCoverLink = true,
-                linkSelector = "h3.truyen-title > a",
-                linkAtt = "href",
-                addBaseUrlToLink = true,
-                maxPage = 61
+    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
+        val book = url(manga.key).substringBefore('?').substringBefore('#')
+        val chapters = linkedMapOf<String, ChapterInfo>()
+        var page = 1
+        var doc = document(book, commands.findInstance<Command.Chapter.Fetch>()?.html)
+        while (true) {
+            val before = chapters.size
+            for (link in doc.select("div.m-newest2 ul.ul-list5 li a[href]")) {
+                val name = link.attr("title").ifBlank { link.text() }
+                if (link.attr("href").isBlank() || name.isBlank()) continue
+                val key = url(link.attr("href"))
+                chapters[key] = ChapterInfo(key = key, name = name)
+            }
+            if (chapters.size == before) break
+            val next = doc.selectFirst("a[data-page-action=next][href]") ?: break
+            if (next.attr("abs:href") != "$book?page=${page + 1}") break
+            page++
+            doc = document("$book?page=$page")
+        }
+        return chapters.values.toList()
+    }
 
-            ),
-            BaseExploreFetcher(
-                "Search",
-                endpoint = "/search?keyword={query}",
-                selector = "div.col-truyen-main > div.list-truyen > .row",
-                nameSelector = "h3.truyen-title > a",
-                coverSelector = "img",
-                coverAtt = "src",
-                addBaseurlToCoverLink = true,
-                linkSelector = "h3.truyen-title > a",
-                linkAtt = "href",
-                type = SourceFactory.Type.Search
-            ),
-
-        )
-
-    override val detailFetcher: Detail
-        get() = SourceFactory.Detail(
-            nameSelector = "div.book > img",
-            nameAtt = "alt",
-            coverSelector = "div.book > img",
-            addBaseurlToCoverLink = true,
-            coverAtt = "src",
-            authorBookSelector = "div.col-xs-12.col-sm-4.col-md-4.info-holder > div.info > div:nth-child(1) > a",
-            categorySelector = "div.col-xs-12.col-sm-4.col-md-4.info-holder > div.info > div:nth-child(2) > a",
-            descriptionSelector = "div.desc-text",
-            statusSelector = "div.info > div > h3",
-        )
-
-    override val chapterFetcher: Chapters
-        get() = SourceFactory.Chapters(
-            selector = "select > option",
-            nameSelector = "option",
-            linkSelector = "option",
-            linkAtt = "value",
-            reverseChapterList = true,
-            addBaseUrlToLink = true
-
-        )
-
-    override val contentFetcher: Content
-        get() = SourceFactory.Content(
-            pageContentSelector = "#chapter-content p",
-        )
-
-    override suspend fun getChapterListRequest(
-        manga: MangaInfo,
-        commands: List<Command<*>>
-    ): Document {
-        val novelId = client.get(requestBuilder(manga.key)).asJsoup().select("#rating").attr("data-novel-id")
-        val url = "$baseUrl/ajax/chapter-option?novelId=$novelId"
-        return client.get(requestBuilder(url)).asJsoup()
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val doc = document(chapter.key, commands.findInstance<Command.Content.Fetch>()?.html)
+        return doc.select("#chapter-content p").mapNotNull { it.text().trim().takeIf(String::isNotEmpty)?.let(::Text) }
     }
 }

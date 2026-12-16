@@ -1,10 +1,10 @@
 listOf("en").map { lang ->
   Extension(
     name = "AllNovelFull",
-    versionCode = 3,
+    versionCode = 4,
     libVersion = "2",
     lang = lang,
-    description = "",
+    description = "Read AllNovelFull on NOVGO",
     nsfw = false,
     icon = DEFAULT_ICON,
 
