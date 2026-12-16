@@ -21,48 +21,15 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       individualMatrix: ${{ steps.generate-matrices.outputs.individualMatrix }}
-      multisrcMatrix: ${{ steps.generate-matrices.outputs.multisrcMatrix }}
-    env:
-      CI_MODULE_GEN: true
     steps:
-      - name: Clone repo
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Validate Gradle Wrapper
         uses: gradle/wrapper-validation-action@v3
-
-      - name: Set up JDK
-        uses: actions/setup-java@v4
-        with:
-          java-version: 21
-          distribution: adopt
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Get number of modules
+      - name: Count source modules without configuring Gradle
+        id: generate-matrices
         run: |
-          set -x
-          # Retry logic for transient Maven Central 403 errors
-          for i in 1 2 3; do
-            if ./gradlew -q projects | grep '.*extensions\:\(individual\|multisrc\)\:.*\:.*' > projects.txt; then
-              break
-            fi
-            echo "Attempt $i failed, retrying in 30 seconds..."
-            sleep 30
-          done
-
-          echo "NUM_INDIVIDUAL_MODULES=$(cat projects.txt | grep '.*\:individual\:.*' | wc -l)" >> $GITHUB_ENV
-      - id: generate-matrices
-        name: Create output matrices
-        uses: actions/github-script@v6
-        with:
-          script: |
-            const numIndividualModules = process.env.NUM_INDIVIDUAL_MODULES;
-            const chunkSize = process.env.CI_CHUNK_SIZE;
-            const numIndividualChunks = Math.ceil(numIndividualModules / chunkSize);
-            console.log(`Individual modules: ${numIndividualModules} (${numIndividualChunks} chunks of ${chunkSize})`);
-            core.setOutput('individualMatrix', { 'chunk': [...Array(numIndividualChunks).keys()] });
+          matrix=$(python3 scripts/check_sources.py --matrix "$CI_CHUNK_SIZE")
+          echo "individualMatrix=$matrix" >> "$GITHUB_OUTPUT"
 
   build_individual:
     name: Build modules
@@ -99,7 +66,6 @@ jobs:
       - name: Build extensions and create repo artifacts
         working-directory: master
         env:
-          CI_MULTISRC: "false"
           CI_CHUNK_NUM: ${{ matrix.chunk }}
           ALIAS: ${{ secrets.ALIAS }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}

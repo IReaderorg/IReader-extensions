@@ -21,6 +21,7 @@ plugins {
 }
 
 val extensionList: List<Extension> by extra
+val liveCheck = providers.gradleProperty("sourceSmoke").orNull == "true"
 
 android {
     // Note: namespace is set per-flavor below to avoid provider conflicts
@@ -48,13 +49,11 @@ android {
                 }
             }
         }
-        // Configure test source sets to include KSP-generated tests
+        // Tests already see their own variant's compiled KSP classes. Including
+        // raw KSP directories here would redeclare IDs across flavors/build types.
         named("test") {
-            // Include KSP-generated test files for all flavors
-            extensionList.forEach { extension ->
-                kotlin.srcDir("build/generated/ksp/${extension.flavor}Debug/kotlin")
-                kotlin.srcDir("build/generated/ksp/${extension.flavor}Release/kotlin")
-            }
+            kotlin.srcDir("$rootDir/extensions/test")
+            if (liveCheck) kotlin.srcDir("$rootDir/extensions/live")
         }
     }
     flavorDimensions.add("default")
@@ -125,6 +124,28 @@ android {
 }
 
 tasks.register("deploy", DeployTask::class.java)
+
+// The same aggregate works for language flavors and multi-source families.
+// Never make a network request during an ordinary build or pull request.
+val sharedTests = file("src/test").isDirectory
+val testFlavors = file("src").listFiles().orEmpty()
+    .filter { it.isDirectory && it.name.startsWith("test") }
+    .map { "${it.name}DebugUnitTest" }
+    .toSet()
+tasks.register("checkSource") {
+    group = "verification"
+    description = "Run this source's debug unit tests for all flavors"
+    dependsOn(tasks.withType<Test>().matching {
+        it.name.endsWith("DebugUnitTest") && (sharedTests || liveCheck || it.name in testFlavors)
+    })
+}
+if (liveCheck) {
+    tasks.withType<Test>().configureEach {
+        outputs.upToDateWhen { false }
+        systemProperty("source.query", providers.gradleProperty("sourceQuery").orNull.orEmpty())
+        testLogging.showStandardStreams = true
+    }
+}
 
 // Install extension APK to connected device via adb
 tasks.register("install") {
@@ -242,6 +263,7 @@ dependencies {
     testImplementation(libs.findLibrary("ksoup").get())
     testImplementation(libs.findLibrary("kotlinx-datetime").get())
     testImplementation(libs.findLibrary("ktor-core").get())
+    testImplementation(libs.findLibrary("ktor-mock").get())
     testImplementation(libs.findLibrary("ktor-contentNegotiation").get())
     testImplementation(libs.findLibrary("ktor-serialization").get())
     testImplementation(libs.findLibrary("ktor-cio").get())
