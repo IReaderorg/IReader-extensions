@@ -1,45 +1,26 @@
 package ireader.mydramanovel
 
-import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.request.headers
-import io.ktor.http.HeadersBuilder
-import io.ktor.http.HttpHeaders
+import com.fleeksoft.ksoup.nodes.Document
+import io.ktor.client.request.get
+import io.ktor.http.isSuccess
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
-import ireader.core.source.SourceFactory.BaseExploreFetcher
-import ireader.core.source.SourceFactory.Chapters
-import ireader.core.source.SourceFactory.Content
-import ireader.core.source.SourceFactory.Detail
-import ireader.core.source.model.Command
-import ireader.core.source.model.CommandList
-import ireader.core.source.model.Filter
-import ireader.core.source.model.FilterList
-import ireader.core.source.model.MangaInfo.Companion.COMPLETED
-import ireader.core.source.model.MangaInfo.Companion.ONGOING
-import ireader.core.source.model.MangaInfo.Companion.ON_HIATUS
+import ireader.core.source.asJsoup
+import ireader.core.source.findInstance
+import ireader.core.source.model.*
 import tachiyomix.annotations.Extension
 
-/**
- * ☀️ MyDamaNovel - Arabic Novel Source
- */
 @Extension
-abstract class MyDamaNovel(deps: Dependencies) : SourceFactory(deps = deps) {
+abstract class MyDamaNovel(deps: Dependencies) : SourceFactory(deps) {
+    override val lang = "en"
+    override val baseUrl = "https://mydramanovel.com"
+    override val id = 42L
+    override val name = "MyDramanovel"
 
-    // ═══════════════════════════════════════════════════════════════
-    // 📋 BASIC SOURCE INFO
-    // ═══════════════════════════════════════════════════════════════
-    override val lang: String get() = "en"
-    override val baseUrl: String get() = "https://mydramanovel.com"
-    override val id: Long get() = 42
-    override val name: String get() = "MyDramanovel"
+    private class Novels : Listing("Novels")
 
-    // ═══════════════════════════════════════════════════════════════
-    // 🔍 FILTERS & COMMANDS
-    // ═══════════════════════════════════════════════════════════════
-    override fun getFilters(): FilterList = listOf(
-        Filter.Title(),
-        Filter.Sort("Sort By:", arrayOf("Latest")),
-    )
+    override fun getListings(): List<Listing> = listOf(Novels())
+    override fun getFilters(): FilterList = listOf(Filter.Title())
 
     override fun getCommands(): CommandList = listOf(
         Command.Detail.Fetch(),
@@ -47,63 +28,68 @@ abstract class MyDamaNovel(deps: Dependencies) : SourceFactory(deps = deps) {
         Command.Chapter.Fetch(),
     )
 
-    // ═══════════════════════════════════════════════════════════════
-    // 📚 EXPLORE FETCHERS
-    // ═══════════════════════════════════════════════════════════════
-    override val exploreFetchers: List<BaseExploreFetcher>
-        get() = listOf(
-            BaseExploreFetcher(
-                "Latest",
-                endpoint = "/novels/",
-                selector = ".td-ct-wrap a",
-                nameSelector = ".td-ct-item-name",
-                linkSelector = "a",
-                linkAtt = "href",
-                addBaseUrlToLink = false,
-                addBaseurlToCoverLink = false
-            ),
-            BaseExploreFetcher(
-                "Search",
-                endpoint = "/page/{page}/?s={query}",
-                selector = ".td-image-container a",
-                nameSelector = "a",
-                linkSelector = "a",
-                linkAtt = "href",
-                coverSelector = "span",
-                coverAtt = "data-img-url",
-                addBaseUrlToLink = false,
-                addBaseurlToCoverLink = false,
-                type = SourceFactory.Type.Search
-            )
-        )
+    private suspend fun document(key: String, supplied: String? = null): Document {
+        if (!supplied.isNullOrBlank()) return supplied.asJsoup()
+        val response = client.get(requestBuilder(getAbsoluteUrl(key)))
+        check(response.status.isSuccess()) { "MyDramaNovel returned HTTP ${response.status.value}" }
+        return response.asJsoup()
+    }
 
-    // ═══════════════════════════════════════════════════════════════
-    // 📖 DETAIL FETCHER (with custom Arabic status parsing)
-    // ═══════════════════════════════════════════════════════════════
-    override val detailFetcher: Detail
-        get() = Detail(
-            nameSelector = ".tdb-title-text",
-            coverSelector = ".td-module-thumb a span",
-            coverAtt = "data-img-url",
-            descriptionSelector = ".tdb_category_description p",
-        )
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        getMangaList(emptyList(), page)
 
-    // ═══════════════════════════════════════════════════════════════
-    // 📚 CHAPTER FETCHER
-    // ═══════════════════════════════════════════════════════════════
-    override val chapterFetcher: Chapters
-        get() = Chapters(
-            selector = "h3.entry-title a",
-            nameSelector = "a",
-            linkSelector = "a",
-            linkAtt = "href",
-        )
+    override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
+        // The single alphabetical index lists series. The WordPress search returns individual posts.
+        if (page > 1) return MangasPageInfo(emptyList(), false)
+        val query = filters.findInstance<Filter.Title>()?.value.orEmpty().trim()
+        val books = document("/novels/").select(".td-ct-wrap a.td-ct-item[href]").mapNotNull { link ->
+            val title = link.select(".td-ct-item-name").text()
+            val href = link.attr("href").trim()
+            if (title.isBlank() || href.isBlank() || !title.contains(query, ignoreCase = true)) return@mapNotNull null
+            MangaInfo(key = getAbsoluteUrl(href), title = title)
+        }.distinctBy { it.key }
+        return MangasPageInfo(books, false)
+    }
 
-    // ═══════════════════════════════════════════════════════════════
-    // 📄 CONTENT FETCHER (with watermark removal)
-    // ═══════════════════════════════════════════════════════════════
-    override val contentFetcher: Content
-        get() = Content(
-            pageContentSelector = ".td-fix-index p",
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
+        val doc = document(manga.key, commands.findInstance<Command.Detail.Fetch>()?.html)
+        val paragraphs = doc.select(".tdb_category_description p")
+        val author = paragraphs.asSequence().flatMap { it.wholeText().lineSequence() }
+            .map { it.trim() }.firstOrNull { it.startsWith("Author:", ignoreCase = true) }
+            ?.substringAfter(':')?.trim()
+        val cover = doc.selectFirst(".td-module-thumb span[data-img-url]")?.attr("data-img-url")
+        return manga.copy(
+            title = doc.select(".tdb-title-text").text().ifBlank { manga.title },
+            author = author.orEmpty().ifBlank { manga.author },
+            cover = if (cover.isNullOrBlank()) manga.cover else getAbsoluteUrl(cover),
+            description = paragraphs.eachText().joinToString("\n").ifBlank { manga.description },
         )
+    }
+
+    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
+        val root = getAbsoluteUrl(manga.key).substringBefore('?').trimEnd('/') + "/"
+        var doc = document(root, commands.findInstance<Command.Chapter.Fetch>()?.html)
+        val chapters = linkedMapOf<String, ChapterInfo>()
+        val visited = mutableSetOf(root)
+        while (true) {
+            // The first chapter uses h2. The sidebar also contains h3 entries for unrelated series.
+            for (link in doc.select(".td-big-grid-flex .entry-title a[href], .tdb_loop_2 .entry-title a[href]")) {
+                val key = getAbsoluteUrl(link.attr("href"))
+                val title = link.text()
+                if (key.startsWith(root) && key != root && title.isNotBlank() && key !in chapters) {
+                    chapters[key] = ChapterInfo(key = key, name = title, number = chapters.size + 1f)
+                }
+            }
+            val href = doc.selectFirst(".page-nav a[aria-label=next-page]")?.attr("href") ?: break
+            val next = getAbsoluteUrl(href)
+            if (!next.startsWith("${root}page/") || !visited.add(next)) break
+            doc = document(next)
+        }
+        return chapters.values.toList()
+    }
+
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val doc = document(chapter.key, commands.findInstance<Command.Content.Fetch>()?.html)
+        return doc.select(".tdb_single_content p, .td-post-content p").eachText().map { Text(it) }
+    }
 }

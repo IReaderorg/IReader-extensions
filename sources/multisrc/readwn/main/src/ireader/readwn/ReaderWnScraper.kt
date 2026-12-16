@@ -1,9 +1,14 @@
 package ireader.readwn
 
+import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
-import io.ktor.client.request.post
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
+import io.ktor.http.URLBuilder
+import io.ktor.http.Url
+import io.ktor.http.takeFrom
 import ireader.core.source.Dependencies
 import ireader.core.source.asJsoup
 import ireader.core.source.model.ChapterInfo
@@ -68,7 +73,7 @@ abstract class ReaderWnScraper(private val deps: Dependencies, private val sourc
                 coverSelector = "img",
                 coverAtt = "data-src",
                 addBaseurlToCoverLink = true,
-                linkSelector = "a'",
+                linkSelector = "a",
                 linkAtt = "href",
                 addBaseUrlToLink = true,
                 type = SourceFactory.Type.Search
@@ -142,8 +147,9 @@ abstract class ReaderWnScraper(private val deps: Dependencies, private val sourc
         query: String
     ): Document {
         if (baseExploreFetcher.key == "Search") {
-            return client.submitForm(
-                url = "$baseUrl/e/search/index.php",
+            val endpoint = Url("$baseUrl/e/search/index.php")
+            val response = client.submitForm(
+                url = endpoint.toString(),
                 formParameters = Parameters.build {
                     append("show", "title")
                     append("tempid", "1")
@@ -151,13 +157,27 @@ abstract class ReaderWnScraper(private val deps: Dependencies, private val sourc
                     append("keyboard", query)
                 }
             ) {
+                // Handle the site's POST redirect below even if the app has enabled strict status checks.
+                expectSuccess = false
                 headersBuilder {
                     append("Content-Type", "application/x-www-form-urlencoded")
                     append("Referer", "$baseUrl/search.html")
                     append("Origin", baseUrl)
                     append("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/92.0.4515.131 Safari/537.36")
                 }
-            }.asJsoup()
+            }
+            // Some clients leave the POST's 302 to the extension. Wuxiabox
+            // uses a relative Location such as "result/?searchid=42".
+            val location = response.headers[HttpHeaders.Location]
+            if (response.status.value in 200..299) return response.asJsoup()
+            check(!location.isNullOrBlank() &&
+                response.status in listOf(HttpStatusCode.Found, HttpStatusCode.SeeOther)
+            ) { "Search returned HTTP ${response.status.value}" }
+
+            val target = URLBuilder(endpoint).takeFrom(location).build()
+            require(target.protocol == endpoint.protocol && target.host == endpoint.host &&
+                target.port == endpoint.port) { "Unexpected search redirect" }
+            return client.get(requestBuilder(target.toString())).asJsoup()
         }
         return super.getListRequest(baseExploreFetcher, page, query)
     }

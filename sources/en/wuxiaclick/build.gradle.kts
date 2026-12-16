@@ -1,7 +1,7 @@
 listOf("en").map { lang ->
     Extension(
         name = "WuxiaClick",
-        versionCode = 1,
+        versionCode = 2,
         libVersion = "2",
         lang = lang,
         description = "Read Wuxia, Light and Korean Novels at WuxiaClick",
