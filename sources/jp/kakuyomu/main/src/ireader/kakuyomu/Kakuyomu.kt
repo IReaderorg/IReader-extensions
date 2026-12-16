@@ -1,8 +1,11 @@
 package ireader.kakuyomu
 
-import io.ktor.client.request.*
-import io.ktor.client.statement.*
-import io.ktor.http.*
+import com.fleeksoft.ksoup.nodes.Document
+import com.fleeksoft.ksoup.nodes.Element
+import com.fleeksoft.ksoup.nodes.Node
+import com.fleeksoft.ksoup.nodes.TextNode
+import io.ktor.client.request.get
+import io.ktor.http.encodeURLParameter
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
 import ireader.core.source.asJsoup
@@ -11,18 +14,15 @@ import ireader.core.source.model.*
 import kotlinx.serialization.json.*
 import tachiyomix.annotations.Extension
 
+private const val KAKUYOMU = "https://kakuyomu.jp"
+
 @Extension
-abstract class Kakuyomu(private val deps: Dependencies) : SourceFactory(deps = deps) {
+abstract class Kakuyomu(deps: Dependencies) : SourceFactory(deps = deps) {
 
     override val lang: String get() = "jp"
-    override val baseUrl: String get() = "https://kakuyomu.jp"
+    override val baseUrl: String get() = KAKUYOMU
     override val id: Long get() = 92L
     override val name: String get() = "Kakuyomu"
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
 
     override fun getFilters(): FilterList = listOf(
         Filter.Title(),
@@ -35,10 +35,7 @@ abstract class Kakuyomu(private val deps: Dependencies) : SourceFactory(deps = d
                 "創作論・評論", "詩・童話・その他"
             )
         ),
-        Filter.Select(
-            "Period",
-            arrayOf("累計", "日間", "週間", "月間", "年間")
-        ),
+        Filter.Select("Period", arrayOf("累計", "日間", "週間", "月間", "年間")),
     )
 
     override fun getCommands(): CommandList = listOf(
@@ -47,272 +44,195 @@ abstract class Kakuyomu(private val deps: Dependencies) : SourceFactory(deps = d
         Command.Content.Fetch(),
     )
 
-    private val genreValues = arrayOf(
-        "all", "fantasy", "action", "sf",
-        "love_story", "romance", "drama", "horror",
-        "mystery", "nonfiction", "history",
-        "criticism", "others"
-    )
+    private class Ranking : Listing("Popular")
 
-    private val periodValues = arrayOf("entire", "daily", "weekly", "monthly", "yearly")
+    override fun getListings(): List<Listing> = listOf(Ranking())
 
-    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo {
-        val url = "$baseUrl/rankings/all/entire" + if (page > 1) "?page=$page" else ""
-        val document = client.get(requestBuilder(url)).asJsoup()
-        return parseNovelList(document)
-    }
+    override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo =
+        getMangaList(emptyList(), page)
 
     override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
-        val query = filters.findInstance<Filter.Title>()?.value?.trim()
-
-        if (!query.isNullOrBlank()) {
-            val searchUrl = "$baseUrl/search?q=${query.encodeURLParameter()}" + if (page > 1) "&page=$page" else ""
-            val document = client.get(requestBuilder(searchUrl)).asJsoup()
-            return parseSearchResults(document)
-        }
-
-        val sortFilter = filters.findInstance<Filter.Sort>()?.value?.index ?: 0
-        val selectFilters = filters.filterIsInstance<Filter.Select>()
-        val periodIndex = selectFilters.firstOrNull()?.value ?: 0
-
-        val genre = genreValues.getOrElse(sortFilter) { "all" }
-        val period = periodValues.getOrElse(periodIndex) { "entire" }
-
-        val url = "$baseUrl/rankings/$genre/$period" + if (page > 1) "?page=$page" else ""
-        val document = client.get(requestBuilder(url)).asJsoup()
-        return parseNovelList(document)
+        val query = filters.findInstance<Filter.Title>()?.value.orEmpty().trim()
+        val genre = filters.findInstance<Filter.Sort>()?.value?.index ?: 0
+        val period = filters.findInstance<Filter.Select>()?.value ?: 0
+        val url = KakuyomuParser.listUrl(page, query, genre, period)
+        return KakuyomuParser.list(client.get(requestBuilder(url)).asJsoup(), page)
     }
 
-    private fun parseNovelList(document: com.fleeksoft.ksoup.nodes.Document): MangasPageInfo {
-        val novels = document.select(".widget-media-genresWorkList-right > .widget-work").mapNotNull { element ->
-            val anchor = element.selectFirst("a.widget-workCard-titleLabel")
-            val path = anchor?.attr("href")
-            val name = anchor?.text()?.trim()
-
-            if (path != null && !name.isNullOrBlank()) {
-                MangaInfo(
-                    key = path,
-                    title = name,
-                    cover = "",
-                )
-            } else null
-        }
-
-        return MangasPageInfo(novels, novels.isNotEmpty())
+    private suspend fun document(key: String, html: String?): Document {
+        if (!html.isNullOrBlank()) return html.asJsoup()
+        return client.get(requestBuilder(KakuyomuParser.url(key))).asJsoup()
     }
 
-    private fun parseSearchResults(document: com.fleeksoft.ksoup.nodes.Document): MangasPageInfo {
-        // Parse __NEXT_DATA__ JSON
-        val nextDataScript = document.selectFirst("script#__NEXT_DATA__[type='application/json']")?.html()
-            ?: return MangasPageInfo(emptyList(), false)
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo =
+        KakuyomuParser.details(manga, document(manga.key, commands.findInstance<Command.Detail.Fetch>()?.html))
 
-        val nextData = json.parseToJsonElement(nextDataScript).jsonObject
-        val apolloState = nextData["props"]?.jsonObject
-            ?.get("pageProps")?.jsonObject
-            ?.get("__APOLLO_STATE__")?.jsonObject
-            ?: return MangasPageInfo(emptyList(), false)
+    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> =
+        KakuyomuParser.chapters(manga.key, document(manga.key, commands.findInstance<Command.Chapter.Fetch>()?.html))
 
-        val novels = apolloState.entries
-            .filter { (_, value) ->
-                value.jsonObject["__typename"]?.jsonPrimitive?.contentOrNull == "Work"
-            }
-            .mapNotNull { (_, value) ->
-                val work = value.jsonObject
-                val id = work["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val title = work["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val cover = work["adminCoverImageUrl"]?.jsonPrimitive?.contentOrNull ?: ""
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> =
+        KakuyomuParser.pages(chapter.key, document(chapter.key, commands.findInstance<Command.Content.Fetch>()?.html))
+}
 
-                MangaInfo(
+internal object KakuyomuParser {
+    private val genres = listOf(
+        "all", "fantasy", "action", "sf", "love_story", "romance", "drama", "horror",
+        "mystery", "nonfiction", "history", "criticism", "others"
+    )
+    private val periods = listOf("entire", "daily", "weekly", "monthly", "yearly")
+
+    fun listUrl(page: Int, query: String, genre: Int, period: Int): String {
+        if (query.isNotBlank()) return "$KAKUYOMU/search?q=${query.encodeURLParameter()}&page=$page"
+        val path = "${genres.getOrElse(genre) { "all" }}/${periods.getOrElse(period) { "entire" }}"
+        return "$KAKUYOMU/rankings/$path?work_variation=all&page=$page"
+    }
+
+    fun url(key: String): String = "$KAKUYOMU/${key.removePrefix(KAKUYOMU).trimStart('/')}"
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.resolve(value: JsonElement?): JsonObject? {
+        val obj = value as? JsonObject ?: return null
+        val ref = obj.string("__ref") ?: return obj
+        return this[ref] as? JsonObject
+    }
+
+    private fun state(doc: Document): JsonObject? {
+        val data = doc.selectFirst("script#__NEXT_DATA__")?.data() ?: return null
+        val root = runCatching { Json.parseToJsonElement(data) }.getOrNull() as? JsonObject
+        val props = root?.get("props") as? JsonObject
+        val pageProps = props?.get("pageProps") as? JsonObject
+        return pageProps?.get("__APOLLO_STATE__") as? JsonObject
+    }
+
+    private fun JsonObject.work(key: String): JsonObject? {
+        val id = key.substringAfter("/works/").substringBefore('/').substringBefore('?').substringBefore('#')
+        return this["Work:$id"] as? JsonObject
+    }
+
+    private fun JsonObject.toManga(work: JsonObject, previous: MangaInfo): MangaInfo {
+        val author = resolve(work["author"])
+        val tags = (work["tagLabels"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        return previous.copy(
+            title = work.string("title") ?: previous.title,
+            author = work.string("alternateAuthorName") ?: author?.string("activityName")
+                ?: author?.string("name") ?: previous.author,
+            cover = work.string("adminCoverImageUrl") ?: work.string("ogImageUrl") ?: previous.cover,
+            description = work.string("introduction") ?: previous.description,
+            genres = tags ?: previous.genres,
+            status = when (work.string("serialStatus")) {
+                "COMPLETED" -> MangaInfo.COMPLETED
+                "RUNNING" -> MangaInfo.ONGOING
+                else -> previous.status
+            },
+        )
+    }
+
+    fun list(doc: Document, page: Int): MangasPageInfo {
+        val state = state(doc)
+        val root = state?.get("ROOT_QUERY") as? JsonObject
+        val connection = root?.entries?.firstOrNull {
+            it.key.startsWith("rankedWorks(") || it.key.startsWith("searchWorks(")
+        }?.value as? JsonObject
+        val nodes = connection?.get("nodes") as? JsonArray
+        if (state != null && nodes != null) {
+            // The cache also includes promoted and related works. Only the connection is ordered.
+            val novels = nodes.mapNotNull { node ->
+                val work = state.resolve(node) ?: return@mapNotNull null
+                val id = work.string("id") ?: return@mapNotNull null
+                val title = work.string("title") ?: return@mapNotNull null
+                val card = MangaInfo(
                     key = "/works/$id",
                     title = title,
-                    cover = cover,
+                    cover = "https://cdn-static.kakuyomu.jp/works/$id/ogimage.png",
+                )
+                state.toManga(work, card)
+            }.distinctBy { it.key }
+            val pageInfo = connection["pageInfo"] as? JsonObject
+            return MangasPageInfo(novels, novels.isNotEmpty() && pageInfo?.string("hasNextPage") == "true")
+        }
+
+        val novels = doc.select("h3 a[href^=/works/], a.widget-workCard-titleLabel").mapNotNull { link ->
+            val key = link.attr("href").removePrefix(KAKUYOMU)
+            if (!key.matches(Regex("/works/[0-9]+")) || link.text().isBlank()) return@mapNotNull null
+            MangaInfo(key = key, title = link.text().trim())
+        }.distinctBy { it.key }
+        val next = doc.select("a[href*=page=]").any {
+            it.attr("href").substringAfter("page=", "").substringBefore("&").toIntOrNull() == page + 1
+        }
+        return MangasPageInfo(novels, novels.isNotEmpty() && next)
+    }
+
+    fun details(manga: MangaInfo, doc: Document): MangaInfo {
+        val state = state(doc) ?: return manga
+        val work = state.work(manga.key) ?: return manga
+        return state.toManga(work, manga)
+    }
+
+    fun chapters(key: String, doc: Document): List<ChapterInfo> {
+        val state = state(doc) ?: return emptyList()
+        val work = state.work(key) ?: return emptyList()
+        val path = "/works/${work.string("id") ?: return emptyList()}"
+        // The visible HTML can omit hundreds of episodes on long works.
+        val toc = work["tableOfContentsV2"] as? JsonArray ?: return emptyList()
+        val episodes = linkedMapOf<String, ChapterInfo>()
+        for (group in toc) {
+            val section = state.resolve(group) ?: continue
+            val heading = state.resolve(section["chapter"])?.string("title")
+            val refs = section["episodeUnions"] as? JsonArray ?: continue
+            for (ref in refs) {
+                val episode = state.resolve(ref) ?: continue
+                if (episode.string("__typename") != "Episode") continue
+                val id = episode.string("id") ?: continue
+                if (id in episodes) continue
+                val title = episode.string("title") ?: continue
+                episodes[id] = ChapterInfo(
+                    key = "$path/episodes/$id",
+                    name = if (heading == null) title else "$heading - $title",
+                    number = (episodes.size + 1).toFloat(),
                 )
             }
-
-        return MangasPageInfo(novels, novels.isNotEmpty())
+        }
+        return episodes.values.toList()
     }
 
-    override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
-        val detailFetch = commands.findInstance<Command.Detail.Fetch>()
-        val document = if (detailFetch != null && detailFetch.html.isNotBlank()) {
-            detailFetch.html.asJsoup()
-        } else {
-            client.get(requestBuilder("$baseUrl${manga.key}")).asJsoup()
+    fun pages(key: String, doc: Document): List<Page> {
+        val body = doc.selectFirst(".widget-episodeBody") ?: return emptyList()
+        body.setBaseUri(url(key))
+        val pages = mutableListOf<Page>()
+        val line = StringBuilder()
+        fun flush() {
+            val text = line.toString().trim()
+            if (text.isNotEmpty()) pages.add(Text(text))
+            line.clear()
         }
-
-        // Parse __NEXT_DATA__ JSON
-        val nextDataScript = document.selectFirst("script#__NEXT_DATA__[type='application/json']")?.html()
-            ?: return manga
-
-        val nextData = json.parseToJsonElement(nextDataScript).jsonObject
-        val apolloState = nextData["props"]?.jsonObject
-            ?.get("pageProps")?.jsonObject
-            ?.get("__APOLLO_STATE__")?.jsonObject
-            ?: return manga
-
-        val workId = manga.key.replace("/works/", "")
-        
-        // Find the Work object
-        val work = apolloState.entries
-            .firstOrNull { (_, value) ->
-                value.jsonObject["__typename"]?.jsonPrimitive?.contentOrNull == "Work" &&
-                value.jsonObject["id"]?.jsonPrimitive?.contentOrNull == workId
-            }?.value?.jsonObject ?: return manga
-
-        val title = work["title"]?.jsonPrimitive?.contentOrNull ?: manga.title
-        val cover = work["adminCoverImageUrl"]?.jsonPrimitive?.contentOrNull ?: manga.cover
-        val introduction = work["introduction"]?.jsonPrimitive?.contentOrNull ?: ""
-        val tagLabels = work["tagLabels"]?.jsonArray?.mapNotNull { 
-            it.jsonPrimitive.contentOrNull 
-        } ?: emptyList()
-
-        val serialStatus = work["serialStatus"]?.jsonPrimitive?.contentOrNull
-        val status = if (serialStatus == "COMPLETED") MangaInfo.COMPLETED else MangaInfo.ONGOING
-
-        // Find author
-        val authorRef = work["author"]?.jsonObject?.get("__ref")?.jsonPrimitive?.contentOrNull
-        val author = if (authorRef != null) {
-            apolloState[authorRef]?.jsonObject?.get("activityName")?.jsonPrimitive?.contentOrNull ?: ""
-        } else ""
-
-        return manga.copy(
-            title = title,
-            cover = cover,
-            description = introduction,
-            author = author,
-            genres = tagLabels,
-            status = status,
-        )
+        fun visit(node: Node) {
+            when (node) {
+                is TextNode -> line.append(node.text())
+                is Element -> when (node.tagName()) {
+                    "rt", "rp", "script", "style", "noscript" -> Unit
+                    "br" -> flush()
+                    "img" -> {
+                        val attr = if (node.attr("data-src").isNotBlank()) "data-src" else "src"
+                        val src = node.absUrl(attr)
+                        if (src.startsWith("https://") || src.startsWith("http://")) {
+                            flush()
+                            pages.add(ImageUrl(src))
+                        }
+                    }
+                    else -> {
+                        node.childNodes().forEach(::visit)
+                        if (node.tagName() == "p") flush()
+                    }
+                }
+            }
+        }
+        visit(body)
+        flush()
+        if (pages.isEmpty()) return emptyList()
+        val headings = doc.select(".chapterTitle, .widget-episodeTitle")
+            .map { it.text().trim() }.filter { it.isNotEmpty() }.map { Text(it) }
+        return headings + pages
     }
-
-    override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
-        val chapterFetch = commands.findInstance<Command.Chapter.Fetch>()
-        val document = if (chapterFetch != null && chapterFetch.html.isNotBlank()) {
-            chapterFetch.html.asJsoup()
-        } else {
-            client.get(requestBuilder("$baseUrl${manga.key}")).asJsoup()
-        }
-
-        // Parse __NEXT_DATA__ JSON
-        val nextDataScript = document.selectFirst("script#__NEXT_DATA__[type='application/json']")?.html()
-            ?: return emptyList()
-
-        val nextData = json.parseToJsonElement(nextDataScript).jsonObject
-        val apolloState = nextData["props"]?.jsonObject
-            ?.get("pageProps")?.jsonObject
-            ?.get("__APOLLO_STATE__")?.jsonObject
-            ?: return emptyList()
-
-        // Find all episodes
-        val episodes = apolloState.entries
-            .filter { (_, value) ->
-                value.jsonObject["__typename"]?.jsonPrimitive?.contentOrNull == "Episode"
-            }
-            .map { (_, value) -> value.jsonObject }
-
-        // Find all chapters
-        val chapters = apolloState.entries
-            .filter { (_, value) ->
-                value.jsonObject["__typename"]?.jsonPrimitive?.contentOrNull == "Chapter"
-            }
-            .associate { (key, value) -> 
-                key to value.jsonObject["title"]?.jsonPrimitive?.contentOrNull 
-            }
-
-        // Find TableOfContentsChapter to map episodes to chapters
-        val tocChapters = apolloState.entries
-            .filter { (_, value) ->
-                value.jsonObject["__typename"]?.jsonPrimitive?.contentOrNull == "TableOfContentsChapter"
-            }
-            .map { (_, value) -> value.jsonObject }
-
-        // Build chapter list
-        return episodes.mapNotNull { episode ->
-            val episodeId = episode["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val episodeTitle = episode["title"]?.jsonPrimitive?.contentOrNull ?: ""
-            val publishedAt = episode["publishedAt"]?.jsonPrimitive?.contentOrNull ?: ""
-
-            // Find chapter title for this episode
-            val chapterTitle = tocChapters.firstOrNull { toc ->
-                toc["episodeUnions"]?.jsonArray?.any { union ->
-                    union.jsonObject["__ref"]?.jsonPrimitive?.contentOrNull == "Episode:$episodeId"
-                } == true
-            }?.let { toc ->
-                val chapterRef = toc["chapter"]?.jsonObject?.get("__ref")?.jsonPrimitive?.contentOrNull
-                chapters[chapterRef]
-            }
-
-            val name = if (!chapterTitle.isNullOrBlank()) {
-                "$chapterTitle - $episodeTitle"
-            } else {
-                episodeTitle
-            }
-
-            ChapterInfo(
-                name = name,
-                key = "${manga.key}/episodes/$episodeId",
-            )
-        }.mapIndexed { index, chapter ->
-            chapter.copy(number = (index + 1).toFloat())
-        }
-    }
-
-    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        val contentFetch = commands.findInstance<Command.Content.Fetch>()
-        val document = if (contentFetch != null && contentFetch.html.isNotBlank()) {
-            contentFetch.html.asJsoup()
-        } else {
-            client.get(requestBuilder("$baseUrl${chapter.key}")).asJsoup()
-        }
-
-        val chapterTitle = document.selectFirst(".chapterTitle")?.text() ?: ""
-        val episodeTitle = document.selectFirst(".widget-episodeTitle")?.html() ?: ""
-        val episodeBody = document.selectFirst(".widget-episodeBody")?.html() ?: ""
-
-        val fullContent = buildString {
-            if (chapterTitle.isNotBlank()) append("<h1>$chapterTitle</h1>\n")
-            append("<h2>$episodeTitle</h2>\n")
-            append(episodeBody)
-        }
-
-        return fullContent.split("\n", "</p>", "<p>", "<br>", "<br/>", "<br />")
-            .map { it.replace(Regex("<[^>]+>"), "").trim() }
-            .filter { it.isNotBlank() }
-            .map { Text(it) }
-    }
-
-    override val exploreFetchers: List<BaseExploreFetcher>
-        get() = listOf(
-            BaseExploreFetcher(
-                "Popular",
-                endpoint = "/rankings/all/entire",
-                selector = ".widget-media-genresWorkList-right > .widget-work",
-                nameSelector = "a.widget-workCard-titleLabel",
-                linkSelector = "a.widget-workCard-titleLabel",
-                linkAtt = "href",
-                coverSelector = "img",
-                coverAtt = "src",
-            )
-        )
-
-    override val detailFetcher: Detail
-        get() = SourceFactory.Detail(
-            nameSelector = "h1",
-            coverSelector = "img",
-            coverAtt = "src",
-            descriptionSelector = "p",
-        )
-
-    override val chapterFetcher: Chapters
-        get() = SourceFactory.Chapters(
-            selector = "a",
-            nameSelector = "a",
-            linkSelector = "a",
-            linkAtt = "href",
-        )
-
-    override val contentFetcher: Content
-        get() = SourceFactory.Content(
-            pageContentSelector = ".widget-episodeBody p",
-        )
 }
