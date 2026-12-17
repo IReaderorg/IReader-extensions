@@ -1,5 +1,7 @@
 package ireader.readnovelfull
 
+import ireader.chapter.ChapterReader
+import ireader.chapter.chapterParagraphs
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import ireader.core.log.Log
@@ -15,7 +17,6 @@ import ireader.core.source.model.Listing
 import ireader.core.source.model.MangaInfo
 import ireader.core.source.model.MangasPageInfo
 import ireader.core.source.model.Page
-import ireader.core.source.model.Text
 import com.fleeksoft.ksoup.Ksoup
 import tachiyomix.annotations.Extension
 import tachiyomix.annotations.AutoSourceId
@@ -30,14 +31,14 @@ import tachiyomix.annotations.SelectorSnapshot
 @GenerateTests(
     unitTests = true,
     integrationTests = true,
-    searchQuery = "longevity",
+    searchQuery = "Cultivation Starting from Choosing Augments",
     minSearchResults = 1
 )
 @TestFixture(
-    novelUrl = "https://readnovelfull.com/my-longevity-simulation.html",
-    chapterUrl = "https://readnovelfull.com/my-longevity-simulation/chapter-1-where-do-immortals-come-from.html",
-    expectedTitle = "My Longevity Simulation",
-    expectedAuthor = "Angry Squid",
+    novelUrl = "https://readnovelfull.com/cultivation-starting-from-choosing-augments.html",
+    chapterUrl = "https://readnovelfull.com/cultivation-starting-from-choosing-augments/chapter-857-314-slaying-old-dog-yi.html",
+    expectedTitle = "Cultivation Starting from Choosing Augments",
+    expectedAuthor = "AD 2024",
     expectedMinChapters = 100
 )
 @TestExpectations(
@@ -218,7 +219,6 @@ abstract class ReadNovelFull(private val deps: Dependencies) : SourceFactory(dep
 
             // novelId is in data-novel-id attribute: data-novel-id="2572"
             val novelId = Regex("data-novel-id=\"(\\d+)\"").find(body)?.groupValues?.get(1)
-            println(novelId.toString())
             if (novelId != null) {
                 // Simple HTTP request to AJAX endpoint
                 val chapterResponse = client.get(requestBuilder("$baseUrl/ajax/chapter-archive?novelId=$novelId"))
@@ -253,46 +253,13 @@ abstract class ReadNovelFull(private val deps: Dependencies) : SourceFactory(dep
         }
     }
 
+    private val chapterReader = ChapterReader(baseUrl) { deps.httpClients.browser }
+
     override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        commands.findInstance<Command.Content.Fetch>()?.let { cmd ->
-            if (cmd.html.isNotBlank()) return parseContentFromHtml(cmd.html)
-        }
-
-        // Use browser for chapter content (JS-heavy)
-        return try {
-            val html = try {
-                val browserResult = deps.httpClients.browser.fetch(
-                    url = chapter.key,
-                    selector = "#chr-content, .chr-c",
-                    timeout = 30000
-                )
-                if (browserResult.isSuccess && browserResult.responseBody.isNotBlank()) {
-                    browserResult.responseBody
-                } else {
-                    val response = client.get(requestBuilder(chapter.key))
-                    response.bodyAsText()
-                }
-            } catch (e: Exception) {
-                val response = client.get(requestBuilder(chapter.key))
-                response.bodyAsText()
-            }
-
-            parseContentFromHtml(html)
-        } catch (e: Exception) {
-            listOf(Text("Chapter content not available."))
-        }
-    }
-
-    private fun parseContentFromHtml(html: String): List<Page> {
-        val doc = Ksoup.parse(html)
-        val contentDiv = doc.selectFirst("#chr-content, .chr-c, .chapter-content, .content")
-        if (contentDiv != null) {
-            val paragraphs = contentDiv.select("p").map { it.text() }.filter { it.isNotBlank() }
-            if (paragraphs.isNotEmpty()) return paragraphs.map { Text(it) }
-            val text = contentDiv.text()
-            if (text.isNotBlank()) return text.split("\n").filter { it.isNotBlank() }.map { Text(it) }
-        }
-        val bodyText = doc.body()?.text() ?: ""
-        return bodyText.split("\n").filter { it.isNotBlank() }.map { Text(it) }
+        val url = getAbsoluteUrl(chapter.key)
+        return chapterReader.read(
+            url, commands, "#chr-content p, .chr-c p, .chapter-content p",
+            request = { client.get(requestBuilder(url)) },
+        ) { doc -> doc.chapterParagraphs("#chr-content, .chr-c, .chapter-content") }
     }
 }

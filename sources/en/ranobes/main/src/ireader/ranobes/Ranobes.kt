@@ -1,5 +1,6 @@
 package ireader.ranobes
 
+import ireader.chapter.ChapterReader
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
 import io.ktor.client.request.get
@@ -187,13 +188,18 @@ abstract class Ranobes(deps: Dependencies) : ParsedHttpSource(deps) {
 
     override fun pageContentParse(document: Document): List<String> {
         val body = document.selectFirst(".shortstory") ?: document.selectFirst("#dle-content") ?: return emptyList()
+        if (body.select("p").eachText().none { it.isNotBlank() }) return emptyList()
         return body.select("h1, h3, p").eachText()
     }
 
+    private val chapterReader = ChapterReader(baseUrl) { deps.httpClients.browser }
+
     override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        val html = commands.findInstance<Command.Content.Fetch>()?.html
-        val lines = if (!html.isNullOrBlank()) pageContentParse(html.asJsoup()) else getContents(chapter)
-        return lines.map { Text(it) }
+        val url = absolute(chapter.key)
+        return chapterReader.read(
+            url, commands, ".shortstory p, #dle-content p",
+            request = { client.get(requestBuilder(url)) },
+        ) { doc -> pageContentParse(doc).map { Text(it) } }
     }
 
     override suspend fun getContents(chapter: ChapterInfo): List<String> =

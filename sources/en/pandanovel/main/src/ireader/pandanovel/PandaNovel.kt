@@ -1,5 +1,7 @@
 package ireader.pandanovel
 
+import io.ktor.client.request.get
+import ireader.chapter.ChapterReader
 import ireader.core.log.Log
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
@@ -148,19 +150,18 @@ abstract class PandaNovel(private val deps: Dependencies) : SourceFactory(deps =
             pageTitleSelector = ".novel-content h2", pageContentSelector = "#novelArticle2 > p"
         )
 
-    override suspend fun getContentRequest(
-        chapter: ChapterInfo, commands: List<Command<*>>
-    ): Document {
-        var response = deps.httpClients.browser.fetch(
-            chapter.key, timeout = 50000
-        ).responseBody
+    private val chapterReader = ChapterReader(baseUrl) { deps.httpClients.browser }
 
-        if (isCloudflareProtection(response)) {
-            response =
-                """<div id="novelArticle2"><p>Cloudflare Issue, Open in Webview and Fetch Chapter 
-                |from context menu or Complete Couldflare challenge and refetch chapter</p></div>""".trimMargin()
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val url = getAbsoluteUrl(chapter.key)
+        val selector = requireNotNull(contentFetcher.pageContentSelector)
+        return chapterReader.read(
+            url, commands, selector,
+            request = { client.get(requestBuilder(url)) },
+        ) { doc ->
+            if (doc.select(selector).any { it.text().isNotBlank() }) {
+                pageContentParse(doc)
+            } else emptyList()
         }
-
-        return response.asJsoup()
     }
 }

@@ -1,5 +1,7 @@
 package ireader.novelarab
 
+import com.fleeksoft.ksoup.nodes.Document
+import ireader.chapter.ChapterReader
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import ireader.core.log.Log
@@ -16,7 +18,6 @@ import ireader.core.source.model.MangaInfo
 import ireader.core.source.model.MangasPageInfo
 import ireader.core.source.model.ImageUrl
 import ireader.core.source.model.Page
-import ireader.core.source.model.PageUrl
 import ireader.core.source.model.Text
 import com.fleeksoft.ksoup.Ksoup
 import tachiyomix.annotations.Extension
@@ -215,35 +216,17 @@ abstract class NovelArab(private val deps: Dependencies) : SourceFactory(deps = 
         return chapters.distinctBy { it.key }
     }
 
-    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        commands.findInstance<Command.Content.Fetch>()?.let { cmd ->
-            if (cmd.html.isNotBlank()) return parseContentFromHtml(cmd.html)
-        }
+    private val chapterReader = ChapterReader(baseUrl) { deps.httpClients.browser }
 
-        return try {
-            val browserResult = deps.httpClients.browser.fetch(
-                url = chapter.key,
-                selector = ".reading-content",
-                timeout = 30000
-            )
-            if (browserResult.isSuccess && browserResult.responseBody.isNotBlank()) {
-                parseContentFromHtml(browserResult.responseBody)
-            } else {
-                val response = client.get(requestBuilder(chapter.key))
-                parseContentFromHtml(response.bodyAsText())
-            }
-        } catch (e: Exception) {
-            try {
-                val response = client.get(requestBuilder(chapter.key))
-                parseContentFromHtml(response.bodyAsText())
-            } catch (e2: Exception) {
-                listOf(Text("Chapter content not available."))
-            }
-        }
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val url = getAbsoluteUrl(chapter.key)
+        return chapterReader.read(
+            url, commands, ".reading-content p, .reading-content img",
+            request = { client.get(requestBuilder(url)) },
+        ) { doc -> parseChapter(doc) }
     }
 
-    private fun parseContentFromHtml(html: String): List<Page> {
-        val doc = Ksoup.parse(html)
+    private fun parseChapter(doc: Document): List<Page> {
         val contentDiv = doc.selectFirst(".reading-content") ?: return emptyList()
 
         val images = contentDiv.select("img.wp-manga-chapter-img, img.wp-manga-reading-image")

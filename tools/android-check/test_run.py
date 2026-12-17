@@ -55,6 +55,22 @@ class DeviceCheckTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "could not remove"):
             run.run_test(adb, APK)
 
+    def test_chapter_path_and_capture_use_one_relative_key(self):
+        key = "/novel/42/chapter-11?service=web"
+        args = run.parse_args(["en/wtrlab", "--serial", "device", "--chapter-path", key,
+                               "--capture-selector", "#chapter-11 p"])
+        self.assertEqual(key, args.chapter_path)
+        self.assertEqual("#chapter-11 p", args.capture_selector)
+
+    def test_invalid_direct_chapter_options_are_rejected_before_install(self):
+        for options in (["--capture-selector", "p"], ["--chapter-path", "/c", "--chapter", "3"],
+                        ["--chapter-path", "/c", "--cover"], ["--chapter-path", "/c", "--path", "/book"],
+                        ["--chapter-path", "/c", "--capture-selector", "  "],
+                        ["--chapter-path", "https://elsewhere.example/c"], ["--chapter-path", "//elsewhere"],
+                        ["--chapter-path", "/../c"], ["--chapter-path", "/\\elsewhere"]):
+            with self.subTest(options=options), patch("sys.stderr"), self.assertRaises(SystemExit):
+                run.parse_args(["en/wtrlab", "--serial", "device", *options])
+
     def test_select_built_variant_and_reject_an_apk_outside_it(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(run, "ROOT", Path(temp)):
             output = Path(temp) / "sources/multisrc/family/build/outputs/apk/book-en/release"

@@ -32,7 +32,9 @@ internal fun testDependencies(client: HttpClient): Dependencies {
     val http = object : HttpClientsInterface {
         override val default = client
         override val cloudflareClient = client
-        override val browser get() = error("Unexpected WebView access")
+        // Several sources catch ordinary request exceptions and switch transports.
+        // A fixture violation must reach the test even inside such a fallback.
+        override val browser get() = throw AssertionError("Unexpected WebView access")
         override val config get() = error("Unexpected network configuration access")
         override val sslConfig get() = error("Unexpected TLS configuration access")
         override val cookieSynchronizer get() = error("Unexpected cookie access")

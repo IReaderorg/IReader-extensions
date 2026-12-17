@@ -19,12 +19,16 @@ import ireader.core.http.WebViewManger
 import ireader.core.prefs.PreferenceStore
 import ireader.core.source.CatalogSource
 import ireader.core.source.Dependencies
+import ireader.core.source.HttpSource
+import ireader.core.source.model.ChapterInfo
+import ireader.core.source.model.Command
 import ireader.core.source.model.Filter
 import ireader.core.source.model.ImageUrl
 import ireader.core.source.model.MangaInfo
 import ireader.core.source.model.Text
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -32,6 +36,9 @@ import org.json.JSONObject
 
 /** Runs in its own empty app sandbox, without access to the reader's library or session. */
 class Smoke : Instrumentation() {
+    private lateinit var engine: BrowserEngine
+    private val requestedClients = CopyOnWriteArraySet<String>()
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         start()
@@ -75,11 +82,13 @@ class Smoke : Instrumentation() {
         val type = loader.loadClass("tachiyomix.extension.Extension").asSubclass(CatalogSource::class.java)
         val cookies = AcceptAllCookiesStorage()
         val jar = WebViewCookieJar(cookies)
+        val synchronizer = CookieSynchronizer(jar, cookies)
+        engine = if (web != null) BrowserEngine(web, jar, synchronizer) else BrowserEngine()
         val clients = object : HttpClientsInterface {
-            override val default = client
-            override val cloudflareClient = client
-            override val cookieSynchronizer = CookieSynchronizer(jar, cookies)
-            override val browser = if (web != null) BrowserEngine(web, jar, cookieSynchronizer) else BrowserEngine()
+            override val default get() = client.also { requestedClients.add("Ktor") }
+            override val cloudflareClient get() = default
+            override val cookieSynchronizer = synchronizer
+            override val browser get() = engine.also { requestedClients.add("WebView") }
             override val config get() = error("No app configuration")
             override val sslConfig get() = error("No app SSL configuration")
         }
@@ -89,7 +98,15 @@ class Smoke : Instrumentation() {
         return type.getConstructor(Dependencies::class.java).newInstance(Dependencies(clients, prefs))
     }
 
-    private suspend fun readChapter(source: CatalogSource, client: HttpClient, sample: JSONObject, result: Bundle) {
+    private suspend fun selectChapter(
+        source: CatalogSource, client: HttpClient, sample: JSONObject, result: Bundle,
+    ): ChapterInfo {
+        val chapterPath = sample.optString("chapterPath")
+        if (chapterPath.isNotEmpty()) {
+            val site = (source as HttpSource).baseUrl.trimEnd('/')
+            require(site.startsWith("https://") && chapterPath.startsWith("/") && !chapterPath.startsWith("//"))
+            return ChapterInfo(key = site + chapterPath, name = "Sample")
+        }
         val path = sample.optString("path")
         val book = if (path.isNotEmpty()) {
             MangaInfo(key = path, title = "Sample")
@@ -119,8 +136,27 @@ class Smoke : Instrumentation() {
             chapters.first { it.number == sample.getDouble("number").toFloat() }
         } else chapters.first()
         result.putFloat("chapter", chapter.number)
+        return chapter
+    }
+
+    private suspend fun readChapter(source: CatalogSource, client: HttpClient, sample: JSONObject, result: Bundle) {
+        val chapter = selectChapter(source, client, sample, result)
+        val selector = sample.optString("captureSelector")
+        val commands = if (selector.isNotBlank()) {
+            result.putString("stage", "capture")
+            val capture = engine.fetch(chapter.key, selector = selector)
+            check(capture.isSuccess && capture.responseBody.isNotBlank())
+            result.putBoolean("captured", true)
+            listOf(Command.Content.Fetch(chapter.key, capture.responseBody))
+        } else emptyList()
         result.putString("stage", "read")
-        val pages = source.getPageList(chapter, emptyList())
+        // Report only which dependencies the reader asks for. No request data leaves the device.
+        requestedClients.clear()
+        val pages = try {
+            source.getPageList(chapter, commands)
+        } finally {
+            result.putString("chapterClients", requestedClients.joinToString(" -> ").ifEmpty { "none" })
+        }
         val chars = pages.filterIsInstance<Text>().sumOf { it.text.trim().length }
         val images = pages.filterIsInstance<ImageUrl>()
         result.putInt("characters", chars)

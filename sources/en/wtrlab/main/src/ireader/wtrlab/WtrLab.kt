@@ -1,5 +1,6 @@
 package ireader.wtrlab
 
+import ireader.chapter.ChapterReader
 import com.fleeksoft.ksoup.Ksoup
 import com.fleeksoft.ksoup.nodes.Document
 import io.ktor.client.request.get
@@ -21,8 +22,6 @@ import ireader.core.source.model.MangaInfo
 import ireader.core.source.model.MangasPageInfo
 import ireader.core.source.model.Page
 import ireader.core.source.model.Text
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -123,8 +122,7 @@ abstract class WtrLab(deps: Dependencies) : SourceFactory(deps = deps) {
     override val lang = "en"
     override val baseUrl: String get() = SITE
 
-    private val browser by lazy { deps.httpClients.browser }
-    private val readerLock = Mutex()
+    private val chapterReader = ChapterReader(SITE) { deps.httpClients.browser }
 
     override fun getFilters(): FilterList = listOf(Filter.Title())
     override fun getListings(): List<Listing> = listOf(Latest())
@@ -168,13 +166,10 @@ abstract class WtrLab(deps: Dependencies) : SourceFactory(deps = deps) {
         val url = chapter.key.substringBefore('?')
         require(url.startsWith(BOOKS)) { "Invalid WTR-LAB chapter URL" }
         val order = url.substringAfterLast("/chapter-").toInt()
-        val captured = commands.findInstance<Command.Content.Fetch>()?.html
-        val html = captured?.takeIf { it.isNotBlank() } ?: readerLock.withLock {
-            check(browser.isAvailable()) { "WTR-LAB requires a JavaScript-enabled WebView" }
-            browser.fetch("$url?service=web", selector = chapterSelector(order)).responseBody
-        }
-        val lines = wtrContent(Ksoup.parse(html), order)
-        check(lines.isNotEmpty()) { "Open the chapter in WebView and fetch it after Web Translation loads" }
-        return lines.map { Text(it) }
+        val readerUrl = "$url?service=web"
+        return chapterReader.read(
+            readerUrl, commands, chapterSelector(order),
+            request = { client.get(requestBuilder(readerUrl)) },
+        ) { doc -> wtrContent(doc, order).map { Text(it) } }
     }
 }

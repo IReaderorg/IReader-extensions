@@ -1,5 +1,6 @@
 package ireader.novelfire
 
+import ireader.chapter.ChapterReader
 import io.ktor.client.HttpClient
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -9,7 +10,6 @@ import ireader.core.http.forceRefresh
 import ireader.core.log.Log
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
-import ireader.core.source.asJsoup
 import ireader.core.source.model.ChapterInfo
 import ireader.core.source.model.Command
 import ireader.core.source.model.CommandList
@@ -381,26 +381,15 @@ abstract class Novelfire(private val deps: Dependencies) : SourceFactory(deps = 
             pageContentSelector = "#content"
         )
 
-    /**
-     * Chapter pages are behind the same Cloudflare challenge as the chapter
-     * list, so use the challenge-aware fetcher instead of the default client.
-     * Without this a WebView can open the chapter while the reader still gets
-     * an empty page.
-     */
-    override suspend fun getContentRequest(
-        chapter: ChapterInfo,
-        commands: List<Command<*>>,
-    ): Document {
-        val html = fetchHtml(getAbsoluteUrl(chapter.key))
-            ?: throw Exception("Unable to fetch ${chapter.key}. The site may be blocking requests.")
-        return Ksoup.parse(html)
-    }
+    private val chapterReader = ChapterReader(baseUrl, browserMutex) { deps.httpClients.browser }
 
-    // ═══════════════════════════════════════════════════════════════
-    // 📚 CUSTOM: Paginated Chapter Fetching
-    // ═══════════════════════════════════════════════════════════════
-    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> =
-        super.getPageList(chapter, commands.filterNot { it is Command.Content.Fetch && it.html.isBlank() })
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val url = getAbsoluteUrl(chapter.key)
+        return chapterReader.read(
+            url, commands, "#content p",
+            request = { client.get(requestBuilder(url).apply { forceRefresh() }) },
+        ) { doc -> pageContentParse(doc) }
+    }
 
     override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
         val novelPath = manga.key.removePrefix(baseUrl).substringBefore('?').trim('/')

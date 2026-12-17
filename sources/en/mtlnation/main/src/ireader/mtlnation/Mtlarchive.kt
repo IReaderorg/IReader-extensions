@@ -1,5 +1,8 @@
 package ireader.mtlnation
 
+import io.ktor.client.request.get
+import ireader.chapter.ChapterReader
+import ireader.core.source.model.Page
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.url
@@ -168,14 +171,18 @@ abstract class MtlNation(private val deps: Dependencies) : SourceFactory(
         }
     }
 
-    override suspend fun getContentRequest(
-        chapter: ChapterInfo,
-        commands: List<Command<*>>
-    ): Document {
-        return deps.httpClients.browser.fetch(
-            chapter.key,
-            contentFetcher.pageTitleSelector,
-            timeout = 50000
-        ).responseBody.asJsoup()
+    private val chapterReader = ChapterReader(baseUrl) { deps.httpClients.browser }
+
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val url = getAbsoluteUrl(chapter.key)
+        val selector = requireNotNull(contentFetcher.pageContentSelector)
+        return chapterReader.read(
+            url, commands, selector,
+            request = { client.get(requestBuilder(url)) },
+        ) { doc ->
+            if (doc.select(selector).any { it.text().isNotBlank() }) {
+                pageContentParse(doc)
+            } else emptyList()
+        }
     }
 }

@@ -36,6 +36,7 @@ android {
         named("main") {
             manifest.srcFile("$rootDir/extensions/AndroidManifest.xml")
             java.srcDirs("main/src")
+            if (extensionList.any { it.useChapterReader }) java.srcDir("$rootDir/extensions/chapter/main")
             // Include minimal icon from extensions/res (67 bytes)
             res.srcDirs("main/res", "$rootDir/extensions/res")
             resources.setSrcDirs(emptyList<Any>())
@@ -53,6 +54,7 @@ android {
         // raw KSP directories here would redeclare IDs across flavors/build types.
         named("test") {
             kotlin.srcDir("$rootDir/extensions/test")
+            if (extensionList.any { it.useChapterReader }) kotlin.srcDir("$rootDir/extensions/chapter/test")
             if (liveCheck) kotlin.srcDir("$rootDir/extensions/live")
         }
     }

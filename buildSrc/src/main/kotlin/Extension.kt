@@ -48,6 +48,8 @@ data class Extension(
      * the generated ID constant instead of overriding id directly.
      */
     val useAutoSourceId: Boolean = true,
+    /** Bundle the Ktor-first HTML chapter reader in this extension. */
+    val useChapterReader: Boolean = false,
 )
 
 private val packageRegex = Regex("[^\\w\\d.]")
