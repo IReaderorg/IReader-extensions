@@ -99,3 +99,7 @@ test-results
 sources-v5-batch
 .kotlin
 IReader-master
+
+# Local Python tooling
+__pycache__/
+.venv/

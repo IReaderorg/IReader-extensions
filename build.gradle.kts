@@ -37,122 +37,56 @@ tasks.named<RepoTask>("repo") {
   dependsOn(":js-sources:createSourceIndex")
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// 🧪 TEST SERVER TASKS - Easy commands for source testing
-// ═══════════════════════════════════════════════════════════════════════════════
+// The aliases work with -PsourceModules as well as the full workspace.
+listOf("testServer", "quickTest").forEach { alias ->
+  tasks.register(alias) {
+    group = "testing"
+    description = "Start Source Lab with existing debug APKs"
+    dependsOn(":source-test-server:run")
+  }
+}
 
-tasks.register("testServer") {
+val buildAndTest = tasks.register("buildAndTest") {
   group = "testing"
-  description = "🧪 Start the source test server at http://localhost:8080"
+  description = "Build registered debug APKs before starting Source Lab"
   dependsOn(":source-test-server:run")
 }
-
-tasks.register("buildAndTest") {
-  group = "testing"
-  description = "🚀 Build all sources and start test server"
-  dependsOn("assembleDebug", ":source-test-server:run")
-  tasks.findByPath(":source-test-server:run")?.mustRunAfter("assembleDebug")
-}
-
-tasks.register("quickTest") {
-  group = "testing"
-  description = "⚡ Start test server without rebuilding (uses cached APKs)"
-  dependsOn(":source-test-server:run")
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// 📖 HELP TASKS - Show available commands and sources
-// ═══════════════════════════════════════════════════════════════════════════════
-
-tasks.register("buildSourceHelp") {
-  group = "help"
-  description = "📖 Show how to build individual sources"
-  doLast {
-    println("""
-      |
-      |╔══════════════════════════════════════════════════════════════════════════════╗
-      |║                    🔨 Building Individual Sources                            ║
-      |╠══════════════════════════════════════════════════════════════════════════════╣
-      |║                                                                              ║
-      |║  To build a single source, use the full Gradle path:                         ║
-      |║                                                                              ║
-      |║  Individual sources (sources/{lang}/{name}):                                 ║
-      |║    ./gradlew :extensions:individual:{lang}:{name}:assembleDebug              ║
-      |║                                                                              ║
-      |║  Examples:                                                                   ║
-      |║    ./gradlew :extensions:individual:en:freewebnovel:assembleDebug            ║
-      |║    ./gradlew :extensions:individual:en:royalroad:assembleDebug               ║
-      |║    ./gradlew :extensions:individual:en:novelfull:assembleDebug               ║
-      |║    ./gradlew :extensions:individual:ar:novelarab:assembleDebug               ║
-      |║                                                                              ║
-      |║  Multisrc sources (sources/multisrc/{name}):                                 ║
-      |║    ./gradlew :extensions:multisrc:{name}:assembleDebug                       ║
-      |║                                                                              ║
-      |║  After building, start the test server:                                      ║
-      |║    ./gradlew testServer                                                      ║
-      |║                                                                              ║
-      |╚══════════════════════════════════════════════════════════════════════════════╝
-      |
-    """.trimMargin())
+val sourceCommands = objects.listProperty(String::class.java)
+val tester = project(":source-test-server")
+subprojects.filter { it.path.startsWith(":extensions:") }.forEach { module ->
+  module.pluginManager.withPlugin("extension-setup") {
+    val key = module.projectDir.relativeTo(rootProject.file("sources")).invariantSeparatorsPath
+    val assemble = "${module.path}:assembleDebug"
+    buildAndTest.configure { dependsOn(assemble) }
+    tester.tasks.withType<JavaExec>().configureEach {
+      if (name == "run") mustRunAfter(assemble)
+    }
+    for (ext in module.registeredExtensions) {
+      val suffix = ext.flavor.replaceFirstChar { it.uppercase() }
+      sourceCommands.add("$key/${ext.flavor}  ./gradlew -PsourceModules=$key ${module.path}:assemble${suffix}Debug")
+    }
   }
 }
 
 tasks.register("listSources") {
   group = "help"
-  description = "📋 List all available sources with build commands"
-  
-  val sourcesDir = rootProject.file("sources")
-  val multisrcDir = rootProject.file("sources/multisrc")
-  
-  doLast {
-    println("\n📋 Available Sources:\n")
-    
-    sourcesDir.listFiles()?.filter { it.isDirectory && it.name != "multisrc" }?.sortedBy { it.name }?.forEach { langDir ->
-      val sources = langDir.listFiles()?.filter { it.isDirectory && it.name != "main" && File(it, "build.gradle.kts").exists() }?.sortedBy { it.name }
-      if (!sources.isNullOrEmpty()) {
-        println("  ${langDir.name}/ (${sources.size} sources)")
-        sources.forEach { source ->
-          println("    └─ ${source.name}")
-          println("       ./gradlew :extensions:individual:${langDir.name}:${source.name}:assembleDebug")
-        }
-        println()
-      }
-    }
-    
-    val multisrc = multisrcDir.listFiles()?.filter { it.isDirectory && File(it, "build.gradle.kts").exists() }?.sortedBy { it.name }
-    if (!multisrc.isNullOrEmpty()) {
-      println("  multisrc/ (${multisrc.size} themes)")
-      multisrc.forEach { source ->
-        println("    └─ ${source.name}")
-        println("       ./gradlew :extensions:multisrc:${source.name}:assembleDebug")
-      }
-    }
-  }
+  description = "List registered flavors with exact debug build commands"
+  val commands = sourceCommands
+  doLast { commands.get().sorted().forEach(::println) }
 }
 
-// Print helpful info when project is loaded
-gradle.projectsEvaluated {
-  println("""
-    |
-    |╔══════════════════════════════════════════════════════════════════════════════╗
-    |║                 🧪 IReader Extensions - Quick Commands                       ║
-    |╠══════════════════════════════════════════════════════════════════════════════╣
-    |║                                                                              ║
-    |║  TEST SERVER:                                                                ║
-    |║    ./gradlew testServer        → Start test server (port 8080)               ║
-    |║    ./gradlew buildAndTest      → Build all + start server                    ║
-    |║                                                                              ║
-    |║  BUILD SINGLE SOURCE:                                                        ║
-    |║    ./gradlew :extensions:individual:en:freewebnovel:assembleDebug            ║
-    |║    ./gradlew :extensions:individual:en:royalroad:assembleDebug               ║
-    |║                                                                              ║
-    |║  HELP:                                                                       ║
-    |║    ./gradlew listSources       → List all sources with commands              ║
-    |║    ./gradlew buildSourceHelp   → Show build command format                   ║
-    |║                                                                              ║
-    |║  URLs: http://localhost:8080  |  http://localhost:8080/browse                ║
-    |║                                                                              ║
-    |╚══════════════════════════════════════════════════════════════════════════════╝
-    |
-  """.trimMargin())
+tasks.register("buildSourceHelp") {
+  group = "help"
+  description = "Show local source verification commands"
+  doLast {
+    println(
+      """
+      ./gradlew listSources
+      ./gradlew -PsourceModules=en/noveldex :extensions:individual:en:noveldex:assembleEnDebug
+      ./gradlew -PsourceModules=en/noveldex buildAndTest
+      ./gradlew testServer
+      python tools/ireader.py test multisrc/readwn --flavor wuxiabox-en
+      """.trimIndent()
+    )
+  }
 }

@@ -14,6 +14,23 @@
    Check a second network or registry and look for an official move. Keep credentials,
    cookies and full downloaded books out of Git.
 
+## Select the target
+
+Use `python tools/ireader.py doctor` to check the shared versions and
+`python tools/ireader.py prepare` to refresh the inventory. Find the registered
+module and flavor with `python tools/ireader.py list SEARCH` and
+`python tools/ireader.py info MODULE`. Run
+`python tools/ireader.py test MODULE --flavor FLAVOR` before and after a change.
+A single-flavor module needs no `--flavor`. This checks the release APK and JVM
+JAR against the loaders and runs offline tests. Report absent fixtures as a
+coverage gap. A generated class or URL test alone cannot validate site parsing.
+
+If the [local MCP server](tools/README.md#optional-mcp-server) is available,
+the equivalent tools are `ireader_doctor`, `ireader_prepare`, `ireader_list_sources`,
+`ireader_source_info` and `ireader_test_source`. Prefer scoped checks for routine
+edits. Use [Source Lab](source-test-server/README.md) for visual inspection.
+Keep device selection and live browsing explicit.
+
 ## Make a small regression test
 
 Put a Kotlin test in the module's `src/test/kotlin`. For one flavor of a shared

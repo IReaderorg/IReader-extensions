@@ -1,0 +1,2 @@
+# Optional stdio server. The CLI uses only the Python standard library.
+mcp>=1.28.1,<2
