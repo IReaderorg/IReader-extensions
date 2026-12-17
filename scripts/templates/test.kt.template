@@ -1,0 +1,33 @@
+package ireader.@PACKAGE@
+
+import io.ktor.client.engine.mock.respond
+import ireader.core.source.model.ChapterInfo
+import ireader.core.source.model.Text
+import ireader.test.withSource
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import tachiyomix.extension.Extension
+
+// Replace these example responses with short public fixtures for the real site.
+class @CLASS@Test {
+    @Test
+    fun readsListing() = withSource(::Extension, {
+        respond("""@LISTING@""")
+    }) { source ->
+        assertEquals("@LANG@", source.lang)
+        assertEquals(@ID@L, source.id)
+        val book = source.getMangaList(source.getListings().firstOrNull(), 1).mangas.single()
+        assertEquals("Example book", book.title)
+        assertTrue(book.key.endsWith("/novel/starter"))
+    }
+
+    @Test
+    fun readsChapter() = withSource(::Extension, {
+        respond("""<div class="chapter-content text-left"><p>A short paragraph.</p></div>""")
+    }) { source ->
+        val chapter = ChapterInfo(key = source.baseUrl + "/novel/starter/chapter/1", name = "One")
+        val pages = source.getPageList(chapter, emptyList())
+        assertTrue(Text("A short paragraph.") in pages)
+    }
+}

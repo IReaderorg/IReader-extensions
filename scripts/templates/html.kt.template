@@ -1,0 +1,72 @@
+package ireader.@PACKAGE@
+
+import ireader.core.source.Dependencies
+import ireader.core.source.SourceFactory
+import ireader.core.source.model.*
+import tachiyomix.annotations.Extension
+import tachiyomix.annotations.AutoSourceId
+import tachiyomix.annotations.GenerateFilters
+import tachiyomix.annotations.GenerateCommands
+
+@Extension
+@AutoSourceId(seed = "@CLASS@")
+@GenerateFilters(title = true)
+@GenerateCommands(detailFetch = true, chapterFetch = true, contentFetch = true)
+abstract class @CLASS@(deps: Dependencies) : SourceFactory(deps = deps) {
+
+    override val name = "@CLASS@"
+    override val baseUrl = @BASE_URL@
+    override val lang = "@LANG@"
+    override val id: Long get() = @CLASS@SourceId.ID
+
+    override val exploreFetchers = listOf(
+        BaseExploreFetcher(
+            "Latest",
+            endpoint = "/novels/page/{page}/",
+            selector = ".novel-item",
+            nameSelector = ".title",
+            coverSelector = "img",
+            coverAtt = "src",
+            linkSelector = "a",
+            linkAtt = "href",
+            addBaseUrlToLink = true,
+            addBaseurlToCoverLink = true
+        ),
+        BaseExploreFetcher(
+            "Search",
+            endpoint = "/search?q={query}&page={page}",
+            selector = ".novel-item",
+            nameSelector = ".title",
+            coverSelector = "img",
+            coverAtt = "src",
+            linkSelector = "a",
+            linkAtt = "href",
+            addBaseUrlToLink = true,
+            addBaseurlToCoverLink = true,
+            type = SourceFactory.Type.Search
+        )
+    )
+
+    override val detailFetcher = SourceFactory.Detail(
+        nameSelector = "h1",
+        coverSelector = ".cover img",
+        coverAtt = "src",
+        descriptionSelector = ".description",
+        authorBookSelector = ".author",
+        categorySelector = ".genres a",
+        addBaseurlToCoverLink = true
+    )
+
+    override val chapterFetcher = SourceFactory.Chapters(
+        selector = ".chapter-list li",
+        nameSelector = "a",
+        linkSelector = "a",
+        linkAtt = "href",
+        addBaseUrlToLink = true,
+        reverseChapterList = true
+    )
+
+    override val contentFetcher = SourceFactory.Content(
+        pageContentSelector = ".chapter-content p"
+    )
+}

@@ -1,0 +1,11 @@
+package ireader.@PACKAGE@
+
+import tachiyomix.annotations.MadaraSource
+
+@MadaraSource(
+    name = "@CLASS@",
+    baseUrl = @BASE_URL@,
+    lang = "@LANG@",
+    id = @ID@L
+)
+object @CLASS@Config
