@@ -21,6 +21,9 @@
         tools:node="remove" />
 
     <meta-data
+      android:name="source.class"
+      android:value="tachiyomix.extension.Extension" />
+    <meta-data
       android:name="source.id"
       android:value="${sourceId}" />
     <meta-data

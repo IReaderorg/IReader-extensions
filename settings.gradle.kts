@@ -6,9 +6,13 @@
     file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        google()
+    }
+}
 
-
-enableFeaturePreview("STABLE_CONFIGURATION_CACHE")
 include(":annotations")
 include(":compiler")
 include(":deeplink")
@@ -41,6 +45,13 @@ for (key in selected) {
         ":extensions:individual:${dir.parentFile.name}:${dir.name}"
     }
     include(name)
+    // Gradle 9 validates the directories of implicit parent projects as well.
+    if (dir.parentFile.name == "multisrc") {
+        project(":extensions:multisrc").projectDir = dir.parentFile
+    } else {
+        project(":extensions:individual").projectDir = dir.parentFile.parentFile
+        project(":extensions:individual:${dir.parentFile.name}").projectDir = dir.parentFile
+    }
     project(name).projectDir = dir
 }
 
@@ -49,31 +60,19 @@ if (selection == null && chunk == null) {
         if (!key.startsWith("multisrc/")) {
             val name = ":extensions:v5:${dir.parentFile.name}:${dir.name}"
             include(name)
+            project(":extensions:v5").projectDir = dir.parentFile.parentFile
+            project(":extensions:v5:${dir.parentFile.name}").projectDir = dir.parentFile
             project(name).projectDir = dir
         }
     }
 }
 
-pluginManagement {
-    repositories {
-        gradlePluginPortal()
-        google()
-    }
-}
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         mavenCentral()
         google()
-        maven { setUrl("https://oss.sonatype.org/content/repositories/snapshots/") }
         maven { setUrl("https://jitpack.io") }
-        // Sonatype-OSS staging/snapshots. Both are dead endpoints now (the staging
-        // deploy URL answers 402 Payment Required), and because Gradle probes
-        // repositories in order, listing them before google()/mavenCentral() made
-        // every detached resolution (e.g. AGP's lint-gradle) fail instead of
-        // falling through to Google's Maven. Kept last, after the working mirrors.
-        maven { setUrl("https://s01.oss.sonatype.org/service/local/staging/deploy/maven2") }
-        maven { setUrl("https://s01.oss.sonatype.org/content/repositories/snapshots/") }
         // Node.js distribution for Kotlin/JS
         ivy("https://nodejs.org/dist") {
             name = "Node.js Distributions"
@@ -93,7 +92,7 @@ dependencyResolutionManagement {
 
 // Test module - only include when explicitly testing
 // To enable: set environment variable ENABLE_TEST_MODULE=true
-// Or run: ./gradlew :test-extensions:test (will fail if not configured)
+// Or pass -DenableTestModule=true to Gradle.
 if (System.getenv("ENABLE_TEST_MODULE") == "true" || System.getProperty("enableTestModule") == "true") {
     include(":test-extensions")
 }

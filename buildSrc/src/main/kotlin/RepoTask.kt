@@ -1,6 +1,3 @@
-import com.googlecode.d2j.dex.Dex2jar
-import com.googlecode.d2j.reader.MultiDexFileReader
-import com.googlecode.dex2jar.tools.BaksmaliBaseDexExceptionHandler
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -357,17 +354,6 @@ abstract class RepoTask : DefaultTask() {
         val METADATA = Regex("^meta-data: name='([^']*)' value='([^']*)")
         val APPLICATION_ICON = Regex("^application-icon-\\d+:'([^']*)'$")
         val RESOURCE_ICON = Regex("\\(xxxhdpi\\) \\(file\\) (res/[A-Z]*.png) type=PNG")
-
-        // The local deploy task can also be used with a standalone APK.
-        fun dex2jar(dexFile: File, jarFile: File) {
-            Dex2jar.from(MultiDexFileReader.open(dexFile.readBytes()))
-                .withExceptionHandler(BaksmaliBaseDexExceptionHandler())
-                .reUseReg(false)
-                .topoLogicalSort()
-                .skipDebug(true)
-                .computeFrames(true)
-                .to(jarFile.toPath())
-        }
     }
 
     private data class Metadata(
@@ -433,11 +419,11 @@ abstract class RepoTask : DefaultTask() {
      * createSourceIndex and the older `{version, sources}` envelope.
      */
     private fun parseJsIndex(text: String): List<JsSourceInfo> {
+        val parser = Json { ignoreUnknownKeys = true }
         val entries = runCatching {
-            Json { ignoreUnknownKeys = true }.decodeFromString<List<JsIndexEntry>>(text)
+            parser.decodeFromString<List<JsIndexEntry>>(text)
         }.getOrElse {
-            Json { ignoreUnknownKeys = true }
-                .decodeFromString<JsIndex>(text)
+            parser.decodeFromString<JsIndex>(text)
                 .sources
                 .map { s ->
                     JsIndexEntry(

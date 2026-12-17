@@ -12,5 +12,5 @@ listOf("en").map { lang ->
 
 // Both source IDs now use the same catalogue. Keep independent APKs for existing libraries.
 extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
-    sourceSets.getByName("main").java.srcDir("../novelbuddy/main/src/ireader/novelbuddy/shared")
+    sourceSets.getByName("main").kotlin.directories.add("../novelbuddy/main/src/ireader/novelbuddy/shared")
 }

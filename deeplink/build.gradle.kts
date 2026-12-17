@@ -9,11 +9,10 @@
 
 plugins {
   id("com.android.library")
-  kotlin("android")
 }
 
 android {
-  compileSdk = Config.compileSdk
+  compileSdk { version = release(Config.compileSdk) { minorApiLevel = Config.compileSdkMinor } }
   namespace = "tachiyomix.deeplink"
   defaultConfig {
     minSdk = Config.minSdk

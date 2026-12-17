@@ -6,7 +6,7 @@ plugins {
 kotlin {
     jvm()
 
-    js(IR) {
+    js {
         browser {
             webpackTask {
                 mainOutputFileName = "ireader-common.js"

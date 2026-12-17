@@ -4,11 +4,9 @@ ktor = "3.6.2"
 coroutines = "1.11.0"
 okhttp = "5.5.1"
 ktlint = "0.45.1"
-kotlin = "2.4.20"
+kotlin = "2.5.0"
 serialization = "1.13.0"
-ksp = "2.3.6"
-# kotlinx-serialization build compatible with the Kotlin embedded in Gradle 8.13 (2.0.21).
-serializationkotlinVersion = "1.7.3"
+ksp = "2.3.15"
 junitAndroidExtVersion = "1.1.4-alpha03"
 dex2jar = "2.4.39"
 ksoup = "0.2.6"
@@ -16,7 +14,7 @@ kotlinx-datetime = "0.8.0"
 
 [libraries]
 # Android/Gradle build tools
-android-gradle = "com.android.tools.build:gradle:8.13.1"
+android-gradle = "com.android.tools.build:gradle:9.4.1"
 
 # Ktor (KMP HTTP client)
 # Ktor server and client share the same runtime.
@@ -72,11 +70,6 @@ ksp-gradle = { module = "com.google.devtools.ksp:symbol-processing-gradle-plugin
 # Serialization
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 serialization-gradle = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }
-# Same library, for buildSrc only. buildSrc is compiled by the `kotlin-dsl` plugin with
-# Gradle's embedded Kotlin, which is older than the project's Kotlin and rejects the
-# 2.2.0 metadata shipped by kotlinx-serialization 1.9.0. Keep this in step with the
-# embedded Kotlin bundled with the Gradle version in gradle/wrapper.
-serialization-json-buildsrc = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationkotlinVersion" }
 
 # Testing
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }

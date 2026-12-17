@@ -2,11 +2,10 @@
 
 plugins {
     id("com.android.library")
-    kotlin("android")
 }
 
 android {
-    compileSdk = Config.compileSdk
+    compileSdk { version = release(Config.compileSdk) { minorApiLevel = Config.compileSdkMinor } }
     namespace = "ireader.test_extensions"
     defaultConfig {
         minSdk = Config.minSdk
@@ -16,11 +15,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-        }
-    }
+
 }
 
 dependencies {

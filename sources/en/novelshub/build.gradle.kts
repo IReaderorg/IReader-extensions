@@ -13,5 +13,5 @@ listOf("en").map { lang ->
 
 // Existing Novelshub libraries keep the old source ID after the site migration.
 extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
-    sourceSets.getByName("main").java.srcDir("../noveldex/main/src/ireader/noveldex/shared")
+    sourceSets.getByName("main").kotlin.directories.add("../noveldex/main/src/ireader/noveldex/shared")
 }

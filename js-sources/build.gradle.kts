@@ -198,7 +198,7 @@ val jsIndexPrettyJson: String = run {
 val jsSourceCount: Int = jsSources.size
 
 kotlin {
-    js(IR) {
+    js {
         browser {
             webpackTask {
                 mainOutputFileName = "sources-bundle.js"
@@ -228,7 +228,7 @@ kotlin {
     }
     
     sourceSets {
-        val jsMain by getting {
+        named("jsMain") {
             // Main entry point and registry
             kotlin.srcDir("src/jsMain/kotlin")
             
@@ -274,14 +274,14 @@ kotlin {
 // first; a single `assembleRelease repo` hits it directly.
 val jsKspTaskPaths = jsSources.map { "${it.projectPath}:ksp${it.flavorTaskName}ReleaseKotlin" }
 
-val copyKspGeneratedFiles by tasks.registering(Sync::class) {
+val copyKspGeneratedFiles = tasks.register<Sync>("copyKspGeneratedFiles") {
     group = "js"
     dependsOn(jsKspTaskPaths)
     jsSources.forEach { from(it.generatedDir) { include("**/js/**/*.kt"); exclude("**/Extension.kt") } }
     into(layout.buildDirectory.dir("ksp-js-sources"))
 }
 
-val copyJsRegistrationFiles by tasks.registering(Sync::class) {
+val copyJsRegistrationFiles = tasks.register<Sync>("copyJsRegistrationFiles") {
     group = "js"
     dependsOn(jsKspTaskPaths)
     jsSources.forEach {

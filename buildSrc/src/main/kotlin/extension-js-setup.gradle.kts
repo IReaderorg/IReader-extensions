@@ -9,10 +9,8 @@ plugins {
     kotlin("plugin.serialization")
 }
 
-val extensionList: List<Extension> by extra
-
 kotlin {
-    js(IR) {
+    js {
         browser {
             webpackTask {
                 mainOutputFileName = "${project.name}.js"
@@ -23,7 +21,7 @@ kotlin {
     }
 
     sourceSets {
-        val jsMain by getting {
+        named("jsMain") {
             dependencies {
                 // Version Catalog
                 val libs = project.extensions.getByType<VersionCatalogsExtension>()

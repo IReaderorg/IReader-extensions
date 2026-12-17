@@ -17,9 +17,9 @@ buildscript {
   }
 }
 tasks.register("delete", Delete::class) {
-  delete(rootProject.buildDir)
+  delete(layout.buildDirectory)
 }
-tasks.create<RepoTask>("repo")
+tasks.register<RepoTask>("repo")
 
 // Source ID management tasks
 registerSourceIdTasks()
