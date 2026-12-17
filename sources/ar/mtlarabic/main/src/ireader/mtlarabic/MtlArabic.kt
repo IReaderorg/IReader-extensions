@@ -1,10 +1,12 @@
 package ireader.mtlarabic
 
 import com.fleeksoft.ksoup.Ksoup
+import com.fleeksoft.ksoup.nodes.Document
 import io.ktor.client.request.get
 import io.ktor.client.request.url
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import ireader.chapter.ChapterReader
 import ireader.core.log.Log
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
@@ -367,34 +369,28 @@ abstract class MtlArabic(private val deps: Dependencies) : SourceFactory(deps = 
             pageContentSelector = "#chapterText p, .chapter-text-content p",
         )
 
-    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        commands.findInstance<Command.Content.Fetch>()?.let { cmd ->
-            if (cmd.html.isNotBlank()) return parseContent(cmd.html)
-        }
+    private val chapterReader = ChapterReader(baseUrl) { deps.httpClients.browser }
+    private val chapterSelector = "#chapterText p, .chapter-text-content p, .chapter-paragraph"
 
-        return try {
-            parseContent(client.get(requestBuilder(chapter.key)).bodyAsText())
-        } catch (e: Exception) {
-            Log.error { "MtlArabic: content failed for ${chapter.key}: ${e.message}" }
-            emptyList()
-        }
+    override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
+        val url = getAbsoluteUrl(chapter.key)
+        return chapterReader.read(
+            url, commands, chapterSelector,
+            request = { deps.httpClients.default.get(requestBuilder(url)) },
+            parse = ::parseContent,
+        )
     }
 
-    private fun parseContent(html: String): List<Page> {
-        val doc = Ksoup.parse(html)
-
+    private fun parseContent(doc: Document): List<Page> {
         val title = doc.selectFirst(".reader-chapter-title")?.text()?.trim().orEmpty()
 
         // .chapter-paragraph is the site's own wrapper; #chapterText is the
         // container id. Accept both so a markup change in either still works.
-        val paragraphs = doc.select("#chapterText p, .chapter-text-content p, .chapter-paragraph")
+        val paragraphs = doc.select(chapterSelector)
             .map { it.text().trim() }
             .filter { it.isNotBlank() }
 
-        if (paragraphs.isEmpty()) {
-            Log.error { "MtlArabic: no paragraphs found for chapter page" }
-            return emptyList()
-        }
+        if (paragraphs.isEmpty()) return emptyList()
 
         val pages = mutableListOf<Page>()
         if (title.isNotBlank()) pages += Text(title)

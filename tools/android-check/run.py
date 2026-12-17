@@ -53,24 +53,41 @@ def run_test(adb, apk):
             raise RuntimeError(f"could not remove temporary package {PACKAGE}")
 
 
-def main():
+def relative_path(value):
+    if not value.startswith("/") or re.search(r"//|\\|:|\.\.|[\x00-\x20]", value):
+        raise argparse.ArgumentTypeError("use a relative path starting with one /")
+    return value
+
+
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("module")
     parser.add_argument("--serial", required=True, help="exact serial shown by adb devices")
     parser.add_argument("--flavor", help="required for multisrc")
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--query", help="title to search for after browsing")
-    choice.add_argument("--path", help="relative book key, for sources supporting it")
+    choice.add_argument("--path", type=relative_path, help="relative book key, for sources supporting it")
+    choice.add_argument("--chapter-path", type=relative_path, help="read one chapter under the source base URL")
+    parser.add_argument("--capture-selector", help="supply a WebView capture after this CSS selector appears")
     parser.add_argument("--chapter", type=float, help="exact chapter number, default first available")
     parser.add_argument("--browser", action="store_true", help="enable an anonymous WebView")
     parser.add_argument("--cover", action="store_true", help="require and check the book cover")
     parser.add_argument("--image", action="store_true", help="require and check the first illustration")
-    args = parser.parse_args()
-    if args.path and (not args.path.startswith("/") or re.search(r"//|\\|:|\.\.", args.path)):
-        parser.error("--path must be a relative book path starting with one /")
+    args = parser.parse_args(argv)
+    if args.chapter_path and (args.chapter is not None or args.cover):
+        parser.error("--chapter-path skips the book and chapter list, so omit --cover and --chapter")
+    if args.capture_selector is not None and (not args.capture_selector.strip() or not args.chapter_path):
+        parser.error("--capture-selector requires a CSS selector and --chapter-path")
     if args.chapter is not None and not math.isfinite(args.chapter):
         parser.error("--chapter must be a finite number")
-    sample = {"query": args.query or "", "path": args.path or "", "browser": args.browser,
+    return args
+
+
+def main():
+    args = parse_args()
+    sample = {"query": args.query or "", "path": args.path or "",
+              "chapterPath": args.chapter_path or "", "captureSelector": args.capture_selector or "",
+              "browser": args.browser or bool(args.capture_selector),
               "image": args.image, "cover": args.cover}
     if args.chapter is not None:
         sample["number"] = args.chapter

@@ -59,6 +59,22 @@ Check `git diff --check` and review the actual changed paths.
   `python scripts/audit_catalog.py` to compare both published indexes, check
   for duplicate packages or source IDs and verify that every APK is listed once.
 
+## Chapter text over Ktor and WebView
+
+For an HTML reader that sometimes needs JavaScript, set `useChapterReader = true`
+in its `Extension` registration. Use one `ireader.chapter.ChapterReader` per source
+and advertise `Command.Content.Fetch()` in `getCommands()`. See `en/wtrlab` for
+a chapter-specific selector and `ar/mtlarabic` for a paragraph reader.
+
+- Give the helper a normal Ktor request and a parser for the chapter body. Return
+  an empty list if only navigation, a title or a loading message is present.
+- A nonblank manual capture is parsed locally. Otherwise Ktor runs first.
+  When rendering is needed, the helper waits for the chapter selector in
+  WebView once. Only the source's own reader URLs are eligible for that fallback.
+- Keep API responses, paid access, and source-specific login flows separate.
+  Never turn an error message into chapter text. Add a `checkChapterFetch`
+  fixture for each new reader and include an image case if it serves images.
+
 ## Optional Android check
 
 Use this local check for WebView, covers and inline illustrations. It executes
@@ -83,3 +99,16 @@ an existing installation and removes its package after the test. It does
 not install the extension into IReader or share reader credentials. Keep the
 device connected through cleanup. Test the host script without a device with
 `python -B -m unittest discover -s tools/android-check`.
+
+To isolate a public chapter from browse and search, use `--chapter-path` with a
+path under the source's HTTPS base URL. `chapterClients` records the order in
+which the source asked for clients while reading. It does not count HTTP requests.
+Supply `--capture-selector` to simulate IReader's manual fetch. The checker
+opens an anonymous WebView and passes the rendered HTML to the source.
+For the shared reader, a capture should report `captured=true` and
+`chapterClients=none`.
+
+```sh
+python tools/android-check/run.py en/wtrlab --serial SERIAL --browser --chapter-path "/en/novel/125712/beast-taming-loach-im-deducing-an-ancient-dragon/chapter-11?service=web"
+python tools/android-check/run.py en/wtrlab --serial SERIAL --chapter-path "/en/novel/125712/beast-taming-loach-im-deducing-an-ancient-dragon/chapter-11?service=web" --capture-selector "#chapter-11 .chapter-body[data-chapter-id] .wtr-line[data-line]"
+```

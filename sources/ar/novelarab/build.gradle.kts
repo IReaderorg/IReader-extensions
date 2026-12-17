@@ -1,7 +1,8 @@
 listOf("ar").map { lang ->
     Extension(
         name = "NovelArab",
-        versionCode = 1,
+        versionCode = 2,
+        useChapterReader = true,
         libVersion = "2",
         lang = lang,
         description = "Novels from NovelArab",

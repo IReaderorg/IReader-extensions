@@ -1,7 +1,8 @@
 listOf("en").map { lang ->
     Extension(
         name = "Novelfire",
-        versionCode = 21,
+        versionCode = 22,
+        useChapterReader = true,
         libVersion = "2",
         lang = lang,
         description = "Read novels from Novel Fire",

@@ -1,5 +1,7 @@
 package ireader.galaxynovels
 
+import com.fleeksoft.ksoup.nodes.Document
+import ireader.chapter.ChapterReader
 import com.fleeksoft.ksoup.Ksoup
 import com.fleeksoft.ksoup.nodes.Element
 import io.ktor.client.HttpClient
@@ -510,45 +512,17 @@ abstract class GalaxyNovels(private val deps: Dependencies) : SourceFactory(deps
         return chapters
     }
 
+    private val chapterReader = ChapterReader(baseUrl) { deps.httpClients.browser }
+
     override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        commands.findInstance<Command.Content.Fetch>()?.let { cmd ->
-            if (cmd.html.isNotBlank()) return parseContentFromHtml(cmd.html)
-        }
-
-        return try {
-            val response = client.get(requestBuilder(chapter.key))
-            val body = response.bodyAsText()
-            val pages = parseContentFromHtml(body)
-            if (pages.isNotEmpty()) return pages
-
-            loadContentViaBrowser(chapter.key)
-        } catch (e: Exception) {
-            Log.error { "Error fetching content, trying browser: ${e.message}" }
-            loadContentViaBrowser(chapter.key)
-        }
+        val url = getAbsoluteUrl(chapter.key)
+        return chapterReader.read(
+            url, commands, ".wor-reader-text-surface p, .wor-reading-page__content p, [itemprop=text] p",
+            request = { deps.httpClients.default.get(requestBuilder(url)) },
+        ) { doc -> parseChapter(doc) }
     }
 
-    private suspend fun loadContentViaBrowser(url: String): List<Page> {
-        return try {
-            val browserResult = deps.httpClients.browser.fetch(
-                url = url,
-                selector = ".wor-reader-text-surface p, .wor-reading-page__content p",
-                timeout = 50000
-            )
-            if (browserResult.isSuccess && browserResult.responseBody.isNotBlank()) {
-                val pages = parseContentFromHtml(browserResult.responseBody)
-                if (pages.isNotEmpty()) return pages
-            }
-            listOf(Text("حدث خطأ أثناء تحميل محتوى الفصل."))
-        } catch (e: Exception) {
-            Log.error { "Error fetching content via browser: ${e.message}" }
-            listOf(Text("حدث خطأ أثناء تحميل محتوى الفصل."))
-        }
-    }
-
-    private fun parseContentFromHtml(html: String): List<Page> {
-        val doc = Ksoup.parse(html)
-
+    private fun parseChapter(doc: Document): List<Page> {
         // Keep both: the current Wor container and the pre-rename one, in case the
         // theme is rolled back.
         val content = doc.selectFirst(".wor-reader-text-surface")
@@ -565,7 +539,7 @@ abstract class GalaxyNovels(private val deps: Dependencies) : SourceFactory(deps
         }
 
         val text = content.text().trim()
-        if (text.isNotBlank()) {
+        if (text.isNotBlank() && !text.contains("يرجى تفعيل JavaScript")) {
             return text.split("\n").filter { it.isNotBlank() }.map { Text(it) }
         }
 

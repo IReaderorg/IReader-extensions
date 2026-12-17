@@ -12,6 +12,7 @@ import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import ireader.chapter.ChapterReader
 import ireader.core.source.Dependencies
 import ireader.core.source.SourceFactory
 import ireader.core.source.findInstance
@@ -31,13 +32,8 @@ import tachiyomix.annotations.Extension
 /**
  * NovelParadise (جنة الروايات) — WordPress `lightnovel` theme behind Cloudflare.
  *
- * Cloudflare answers the app (and any plain OkHttp/Ktor client) with HTTP 403 +
- * `cf-mitigated: challenge` on EVERY page of the site, including `/wp-json`. Two transports
- * avoid it completely, in order: (1) the site's own origin server, reached by address with the
- * site's `Host` header — Cloudflare only fronts DNS, so the instance serves the real page with
- * no challenge ([originUrl]); (2) Google Translate's fetch proxy ([proxied]). The hidden
- * `cloudflareClient` remains as a last resort. No visible browser is ever opened on this site,
- * so Cloudflare's block page can never be shown.
+ * Chapter text uses the public reader URL or the supplied manual WebView capture.
+ * The catalogue and chapter-list transports are separate.
  *
  * All diagnostics here go through [diag] which logs at `android.util.Log` (vis. logcat with
  * `adb logcat -s NovelParadise:*`) — the Kermit-backed ireader Log drops Info/Debug by default,
@@ -179,7 +175,7 @@ abstract class NovelParadise(private val deps: Dependencies) : SourceFactory(
     override fun getFilters(): FilterList = listOf(Filter.Title())
 
     // Enable the chapter-list capture button on a loaded book page in IReader's WebView.
-    override fun getCommands(): CommandList = listOf(Command.Chapter.Fetch())
+    override fun getCommands(): CommandList = listOf(Command.Chapter.Fetch(), Command.Content.Fetch())
 
     // Real home sections (verified on-device, v2.18): the lightnovel home page has 4 content
     // sections — "اخر التحديثات" (latest updated, 54 series), "اجدد الروايات" (newly added,
@@ -570,64 +566,18 @@ abstract class NovelParadise(private val deps: Dependencies) : SourceFactory(
         .replace(Regex("[\\s\\p{Punct}]+"), " ")
         .trim()
 
-    /**
-     * Fingerprint a chapter-list body so we can tell what the WebView actually delivered:
-     * chapter-link count, lis, name-anchor count, first few chapter links, and whether the
-     * page looks like a challenge stub rather than a real chapter list.
-     */
-    private fun diagChaptersDoc(label: String, html: String) {
-        if (html.isBlank()) {
-            diag("$label body BLANK")
-            return
-        }
-        val doc = Ksoup.parse(html)
-        val chapterLinks = doc.select("a[href*='$CHAPTER_KEY']")
-        val ulLis = doc.select("ul li").size
-        val eplisters = doc.select(".eplisterfull, .eplister, ul.list-chapters").size
-        val heads = doc.select("h1:not(:empty)").map { it.text().trim().take(50) }
-        val pageTitle = titleOf(html)
-        diag("$label html=${html.length}B chapterLinks=${chapterLinks.size} ul>li=$ulLis eplisters=$eplisters " +
-            "title=$pageTitle challenge=${isChallenge(pageTitle)}")
-        chapterLinks.take(6).forEach { a ->
-            diag("$label  ${a.text().trim().take(40)} -> ${a.absUrl("href").ifBlank { a.attr("href") }}")
-        }
-        if (heads.isNotEmpty()) diag("$label h1=${heads.joinToString(" | ")}")
-    }
+    private val chapterReader = ChapterReader(baseUrl) { deps.httpClients.browser }
 
-    override val contentFetcher: Content = SourceFactory.Content(
-        pageTitleSelector = "h1, h1.chapter-heading",
-        pageContentSelector = "$CPAGE_CLASS, .entry-content, .chapter-content",
-    )
-    // ── page list (content paragraphs) ──────────────────────────────────────────
     override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
-        diag("PGL START key=${chapter.key.take(120)} name=${chapter.name.take(60)}")
-        commands.filterIsInstance<Command.Content.Fetch>().firstOrNull()?.let { cmd ->
-            if (cmd.html.isNotBlank()) {
-                diag("  PGL via Content.Fetch (WebView) html=${cmd.html.length}B")
-                diagChaptersDoc("  [pg-cmd] ", cmd.html)
-                return pageContentParse(Ksoup.parse(cmd.html))
-            }
-        }
-
-        return try {
-            val html = fetchPage(chapter.key, CONTENT_MARKER_SELECTOR)
-            diagChaptersDoc("  [pg-drt] ", html)
-            if (html.isBlank()) {
-                diag("  PGL blank body for ${chapter.key.take(120)}")
-                return listOf(Text("المحتوى غير متوفر. جرّب فتح الفصل مرة أخرى."))
-            }
-            val pages = pageContentParse(Ksoup.parse(html))
-            if (pages.isEmpty()) {
-                diag("  PGL parsed 0 pages; dumping structure for ${chapter.key.take(120)}")
-                diagnoseHtml(html)
-            } else {
-                diag("  PGL returns ${pages.size} pages for ${chapter.key.take(120)}")
-            }
-            pages
-        } catch (e: Exception) {
-            diag("  PGL error: ${e.message}")
-            listOf(Text("المحتوى غير متوفر. جرّب فتح الفصل مرة أخرى."))
-        }
+        val key = canonical(chapter.key)
+        val url = if (key.startsWith("https://novelsparadise.site/")) {
+            baseUrl + key.removePrefix("https://novelsparadise.site")
+        } else key
+        return chapterReader.read(
+            url, commands, CHAPTER_PARAGRAPHS,
+            request = { deps.httpClients.default.get(url) },
+            parse = ::pageContentParse,
+        )
     }
 
     /**
@@ -655,21 +605,21 @@ abstract class NovelParadise(private val deps: Dependencies) : SourceFactory(
 
         // Paragraph granularity, then line granularity, then a last-chance fallback.
         val paragraphSelectors = listOf(
-            "$CPAGE_CLASS p, .entry-content p, .chapter-content p, .reading-content p, #chapter-content p, .text-left p",
-            "$CPAGE_CLASS div, .entry-content div, .chapter-content div, .reading-content div",
+            CHAPTER_PARAGRAPHS,
+            ".chapter-content div, .epcontent div, .entry-content div, .reading-content div",
         )
         for (selector in paragraphSelectors) {
             val paragraphs = document.select(selector)
                 .map { it.text().trim() }
                 .filter { it.isNotBlank() && it.length > 3 }
                 .distinct()
-            if (paragraphs.size >= 2) {
+            if (paragraphs.isNotEmpty()) {
                 content.addAll(paragraphs)
                 return content.map { Text(it) }
             }
         }
 
-        for (selector in listOf(CPAGE_CLASS, ".entry-content", ".chapter-content", ".reading-content", ".text-left")) {
+        for (selector in listOf(".chapter-content", ".entry-content", ".epcontent", ".reading-content", "#chapter-content", ".text-left")) {
             val container = document.selectFirst(selector) ?: continue
             container.select("script, style, noscript, .ads").remove()
             val text = container.text().trim()
@@ -682,8 +632,7 @@ abstract class NovelParadise(private val deps: Dependencies) : SourceFactory(
             }
         }
 
-        if (content.isNotEmpty()) return content.map { Text(it) }
-        return listOf(Text("جاري تحميل المحتوى... حاول مرة أخرى"))
+        return emptyList()
     }
 
     // ── CF-aware fetch ──────────────────────────────────────────────────────────
@@ -1015,7 +964,8 @@ abstract class NovelParadise(private val deps: Dependencies) : SourceFactory(
         const val SERIES_ANCHOR_SELECTOR = "a[href*='/np-light/series/']"
 
         // Novel detail / chapter / content selectors (lightnovel theme).
-        const val CPAGE_CLASS = ".chapter-content"
+        const val CHAPTER_PARAGRAPHS =
+            ".chapter-content p, .epcontent p, .entry-content p, .reading-content p, #chapter-content p, .text-left p"
         const val SERIES_KEY = "/np-light/series/"
         const val CHAPTER_KEY = "/chapter-"
 
