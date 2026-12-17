@@ -51,7 +51,9 @@ data class ChapterResult(
 @Serializable
 data class ContentResult(
     val title: String = "",
-    val content: List<String>
+    val content: List<String>,
+    val images: List<String> = emptyList(),
+    val embeddedImages: Int = 0,
 )
 
 @Serializable
@@ -93,7 +95,8 @@ data class TestResult(
     val success: Boolean,
     val message: String,
     val timing: Long,
-    val data: String? = null
+    val data: String? = null,
+    val status: String = if (success) "passed" else "failed",
 )
 
 @Serializable

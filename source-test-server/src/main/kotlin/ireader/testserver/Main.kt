@@ -20,7 +20,8 @@ fun main(args: Array<String>) {
     }
     LogCapture.initialize()
     Log.enableVerboseLogging()
-    val port = System.getenv("IREADER_TEST_PORT")?.toIntOrNull() ?: 8080
+    val port = (System.getenv("IREADER_TEST_PORT") ?: "8080").toInt()
+    require(port in 1..65535) { "IREADER_TEST_PORT must be between 1 and 65535" }
     val workspace = ServerWorkspace()
     val summary = workspace.scan()
     println("Loaded ${summary.total} / ${workspace.targets.size} registered targets")
@@ -52,7 +53,7 @@ fun Application.configurePlugins() {
             if (cause is CancellationException || (cause !is Exception && cause !is LinkageError)) throw cause
             call.respond(
                 HttpStatusCode.InternalServerError,
-                ApiError(cause.javaClass.simpleName, cause.message ?: "Request failed")
+                ApiError(cause.javaClass.simpleName, redact(cause.message ?: "Request failed").take(512))
             )
         }
     }

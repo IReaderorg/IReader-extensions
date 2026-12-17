@@ -53,9 +53,20 @@ dependencies {
 
 // Use the actual registrations, including aliases and multi-source flavors.
 // The server never accepts a Gradle task or a filesystem path from the browser.
-val sourceTargets = tasks.register<WriteProperties>("writeSourceTargets") {
-    destinationFile.set(layout.buildDirectory.file("generated/test-server/targets.properties"))
-    encoding = "UTF-8"
+abstract class WriteSourceTargets : DefaultTask() {
+    @get:Input abstract val targets: MapProperty<String, String>
+    @get:OutputFile abstract val destination: RegularFileProperty
+
+    @TaskAction
+    fun generate() {
+        destination.get().asFile.writeText(
+            targets.get().toSortedMap().values.joinToString(",\n", "[\n", "\n]\n")
+        )
+    }
+}
+
+val sourceTargets = tasks.register<WriteSourceTargets>("writeSourceTargets") {
+    destination.set(layout.buildDirectory.file("generated/test-server/targets.json"))
 }
 rootProject.subprojects.filter {
     it.path.startsWith(":extensions:individual:") || it.path.startsWith(":extensions:multisrc:")
@@ -63,35 +74,19 @@ rootProject.subprojects.filter {
     module.pluginManager.withPlugin("extension-setup") {
         val key = module.projectDir.relativeTo(rootProject.file("sources")).invariantSeparatorsPath
         val entries = module.registeredExtensions.associate { ext ->
-            "$key/${ext.flavor}" to listOf(ext.name, ext.lang, ext.sourceDir, ext.versionName).joinToString("\t")
+            val target = "$key/" + ext.flavor
+            target to groovy.json.JsonOutput.toJson(
+                mapOf(
+                    "key" to target, "name" to ext.name, "lang" to ext.lang,
+                    "sourceDir" to ext.sourceDir, "version" to ext.versionName,
+                    "registeredId" to ext.sourceId.toString(), "nsfw" to ext.nsfw,
+                    "packageName" to ext.applicationId,
+                )
+            )
         }
-        sourceTargets.configure { properties(entries) }
+        sourceTargets.configure { targets.putAll(entries) }
     }
 }
 tasks.processResources { from(sourceTargets) }
 
-
 kotlin { jvmToolchain(21) }
-
-// Print server info when running
-tasks.named<JavaExec>("run") {
-    doFirst {
-        println("""
-            |
-            |╔══════════════════════════════════════════════════════════════════╗
-            |║              🧪 IReader Source Test Server                       ║
-            |╠══════════════════════════════════════════════════════════════════╣
-            |║                                                                  ║
-            |║  Starting server...                                              ║
-            |║                                                                  ║
-            |║  📍 API Tester:      http://localhost:8080                       ║
-            |║  📖 Visual Browser:  http://localhost:8080/browse                ║
-            |║  📋 Source Logs:     http://localhost:8080/api/logs              ║
-            |║                                                                  ║
-            |║  Press Ctrl+C to stop the server                                 ║
-            |║                                                                  ║
-            |╚══════════════════════════════════════════════════════════════════╝
-            |
-        """.trimMargin())
-    }
-}
