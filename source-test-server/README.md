@@ -1,52 +1,58 @@
-# IReader source test server
+# IReader Source Lab
 
-Use JDK 21 and the Android SDK from the extensions build. Run from the repository root.
-The server loads trusted local debug APKs, including their executable extension code.
-The JVM converter is included. No external dex2jar installation is required.
+Use the tester to build a single debug APK, inspect the source that loaded, and reproduce a report in a browser. It runs on the JVM with the extensions checkout as its workspace. Use it only with a trusted checkout. Loading an APK runs its code.
+
+## Start
+
+Use JDK 21 and the Android SDK configured for the repository. Run these commands from the repository root. Replace `./gradlew` with `.\gradlew.bat` on Windows.
 
 ```sh
-./gradlew testServer
+./gradlew :source-test-server:run
 ```
 
-Use `gradlew.bat` on Windows. Open [the tester](http://127.0.0.1:8080/) or
-[the visual browser](http://127.0.0.1:8080/browse). Set `IREADER_TEST_PORT` to use a
-different port. The server binds to loopback, rejects cross-site requests and
-uses separate in-memory preferences for each target.
+Open [127.0.0.1:8080](http://127.0.0.1:8080/). Set `IREADER_TEST_PORT` before starting to change the port. Stop with Ctrl+C. The server listens on loopback and rejects cross-site browser requests. Keep it off public networks.
 
-## Building and reloading
+For a smaller workspace, use `./gradlew -PsourceModules=en/noveldex,multisrc/readwn :source-test-server:run`. Gradle writes the selected registrations to `source-test-server/build/generated/test-server/targets.json`. Restart after adding a flavor or changing its build metadata.
 
-Gradle writes the list of registered targets to the server resources. Restart the
-server after adding a module or changing its registration. With `-PsourceModules`
-only the selected modules appear. Loading, testing and building are separate
-operations. A build runs the selected debug flavor without installing anything.
-The optional watcher submits Kotlin edits to the same queue. A change in a shared
-`main` directory affects all flavors of that module.
+## Test a change
 
-- `GET /api/targets` lists registered targets, build availability and load errors.
-- `GET /api/sources` lists loaded extensions. Treat source IDs as strings.
-- `POST /api/build/NovelDex?lang=en` returns a queued job. Prefer the exact
-  `?target=en%2Fnoveldex%2Fen` key when names overlap.
-- `GET /api/builds` and `GET /api/builds/{id}` report queued, building, reloading,
-  succeeded, failed or cancelled states. `POST /api/builds/{id}/cancel` cancels a job.
-- `POST /api/reload` discovers new builds. `POST /api/reload-all` refreshes all.
-  `POST /api/reload/{name}?lang=en` refreshes one. Failed loads preserve the last working instance.
-- `GET /api/watch/status`, `POST /api/watch/start` and `POST /api/watch/stop` control the watcher.
-- `GET /api/logs?limit=100` and `POST /api/logs/clear` read or clear the log buffer.
+1. Search by name, language or module. Each flavor has its own key, for example `multisrc/readwn/wuxiabox-en`. **Build & load** queues just that debug APK. It does not install anything on a phone. Cancel an unwanted build from its status panel.
+2. **Reload** uses the existing debug APK. **Rescan** looks for changed builds. **Watch files** rebuilds affected targets after Kotlin changes. A failed replacement leaves the previous working source in memory. Check the error before trusting results from it.
+3. **Run checks** visits the selected website. It checks listing, search, details, chapter list and content. An optional title narrows search. Read the result for each step. A blocked request, login prompt, rate limit or WebView requirement needs different follow-up from a parsing error.
+4. **Browse** makes live requests too. Try listings, search, page navigation, book details and the reader. Keep keys exactly as returned by the source. The browser preserves large source IDs and encodes keys in deep links.
+5. Inspect the response JSON and **Logs**. The server keeps up to 500 log entries in memory and redacts common credentials. Review output for any private data before sharing it.
 
-Use `GET /api/sources/{id}/search?q=...&page=1` or omit the query to browse.
-The `details`, `chapters` and `content` endpoints accept an encoded `url` key.
-The `test` endpoint performs live requests. Use it locally on a selected source.
-WebView verification needs the [Android checker](../AGENTS.md#optional-android-check).
+The JVM tester cannot run Android WebView. Use the [Android checker](../tools/android-check/) for app-side behavior. Website availability is never a build requirement.
+
+## API
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/targets` | Registered flavors, build tasks, APK status, loaded IDs and errors |
+| `GET /api/sources` | Loaded sources and their listings |
+| `POST /api/build/{name}?target={key}` | Queue a registered build and return its job |
+| `GET /api/builds/{id}`, `POST /api/builds/{id}/cancel` | Inspect or cancel a job |
+| `POST /api/reload/{name}?target={key}`, `POST /api/reload` | Load a target or scan for changes |
+| `GET /api/watch/status`, `POST /api/watch/start`, `POST /api/watch/stop` | Control file watching |
+| `GET /api/sources/{id}/test?q={title}` | Run live checks on one loaded source |
+| `GET /api/sources/{id}/search?q={query}&page=1` | Search or use the optional `listing` parameter |
+| `GET /api/sources/{id}/{details,chapters,content}?url={key}` | Fetch book details, chapters or chapter content |
+| `GET /api/logs`, `POST /api/logs/clear` | Read or clear diagnostics |
+
+Percent-encode path components and query values separately. Use the string ID from the API. The server accepts registered targets only and never takes a raw Gradle command.
 
 ## Offline verification
 
 ```sh
 ./gradlew :source-test-server:test :source-test-server:installDist
-source-test-server/build/install/source-test-server/bin/source-test-server --check-catalog /path/to/repo
+python -m pip install playwright
+python source-test-server/tests/browser_smoke.py --channel chrome
 ```
 
-Use the launcher ending in `.bat` on Windows. Supply a trusted directory containing
-`index.min.json`, `apk/` and optionally `jar/`. The checker validates the API major,
-package, metadata, versions, IDs, language and the public Dependencies constructor.
-It loads APKs with the desktop conversion settings and also checks each available JAR.
-It does not contact source websites or install anything on a device.
+The browser test uses a deterministic API fixture and rejects external requests. It covers build cancellation, filters, errors, pagination, chapter navigation, log controls, escaped content and multiple screen sizes. Use `--channel msedge` for Edge, or install Chromium with `python -m playwright install chromium` and omit the channel. Add `--screens build/tester-screens` to save screenshots. To exercise the bundled assets over HTTP, run the tester separately and set `IREADER_TEST_PORT` to its port for the browser test.
+
+To check artifacts offline, pass a staged or published catalog directory containing `index.min.json`, `apk/` and `jar/` to the installed server.
+
+```sh
+java -cp "source-test-server/build/install/source-test-server/lib/*" ireader.testserver.MainKt --check-catalog build/repo
+```

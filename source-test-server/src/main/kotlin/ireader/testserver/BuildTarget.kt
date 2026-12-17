@@ -3,7 +3,6 @@ package ireader.testserver
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import java.io.File
-import java.util.Properties
 
 @Serializable
 data class BuildTarget(
@@ -12,6 +11,9 @@ data class BuildTarget(
     val lang: String,
     val sourceDir: String,
     val version: String,
+    val registeredId: String = "",
+    val nsfw: Boolean = false,
+    val packageName: String = "",
 ) {
     init {
         require(key.split('/').let { parts ->
@@ -39,8 +41,11 @@ data class BuildTarget(
         val metadata = dir.resolve("output-metadata.json")
         // Avoid loading an older version left behind by a previous build.
         if (!metadata.isFile) return null
-        val file = Json.parseToJsonElement(metadata.readText()).jsonObject["elements"]?.jsonArray
-            ?.singleOrNull()?.jsonObject?.get("outputFile")?.jsonPrimitive?.content ?: return null
+        val output = Json.parseToJsonElement(metadata.readText()).jsonObject
+        val apk = output["elements"]?.jsonArray?.singleOrNull()?.jsonObject ?: return null
+        if (packageName.isNotEmpty() && output["applicationId"]?.jsonPrimitive?.content != packageName) return null
+        if (apk["versionName"]?.jsonPrimitive?.content != version) return null
+        val file = apk["outputFile"]?.jsonPrimitive?.content ?: return null
         return dir.resolve(file).takeIf { it.parentFile == dir && it.extension == "apk" && it.isFile }
     }
 
@@ -54,12 +59,8 @@ data class BuildTarget(
 
     companion object {
         fun registered(): List<BuildTarget> {
-            val stream = checkNotNull(BuildTarget::class.java.getResourceAsStream("/targets.properties"))
-            val properties = Properties().apply { stream.bufferedReader().use { load(it) } }
-            return properties.stringPropertyNames().sorted().map { key ->
-                val (name, lang, dir, version) = properties.getProperty(key).split('\t')
-                BuildTarget(key, name, lang, dir, version)
-            }
+            val stream = checkNotNull(BuildTarget::class.java.getResourceAsStream("/targets.json"))
+            return stream.bufferedReader().use { Json.decodeFromString<List<BuildTarget>>(it.readText()) }
         }
     }
 }

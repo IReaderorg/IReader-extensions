@@ -12,6 +12,7 @@ data class TargetInfo(
     val built: Boolean,
     val sourceId: String?,
     val error: String?,
+    val task: String = target.task,
 )
 
 @Serializable
@@ -41,21 +42,26 @@ class ServerWorkspace(
         val built = try {
             it.apk(root) != null
         } catch (e: Exception) {
-            failures[it.key] = e.message ?: "Unreadable APK metadata"
+            failures[it.key] = redact(e.message ?: "Unreadable APK metadata").take(500)
             false
         }
         TargetInfo(it, built, loaded[it.key]?.source?.id?.toString(), failures[it.key])
     }
 
+    fun reload(target: BuildTarget): CatalogSource = checkNotNull(load(target, force = true))
+
     @Synchronized
-    fun reload(target: BuildTarget): CatalogSource {
+    private fun load(target: BuildTarget, force: Boolean): CatalogSource? {
         val key = target.key
         try {
             val apk = checkNotNull(target.apk(root)) { "Build $key first" }
-            val next = loader.load(apk, manager.dependencies(key))
+            val previous = loaded[key]
+            val hash = if (force) null else previous?.apkHash
+            val next = loader.loadIfChanged(apk, manager.dependencies(key), hash) ?: return null
             try {
                 val source = next.source
-                val previous = loaded[key]
+                check(target.registeredId.isEmpty() || target.registeredId == source.id.toString()) { "Unexpected ID for $key" }
+                check(target.lang == source.lang) { "Unexpected language for $key" }
                 check(previous == null || previous.source.id == source.id) { "Source ID changed for $key" }
                 check(previous != null || manager.getSource(source.id) == null) { "Duplicate source ID for $key" }
                 // Resolve metadata before replacing a working class loader.
@@ -74,7 +80,7 @@ class ServerWorkspace(
         } catch (error: Throwable) {
             if (error !is Exception && error !is LinkageError) throw error
             val cause = error.cause ?: error
-            failures[key] = cause.message?.take(500) ?: cause.javaClass.simpleName
+            failures[key] = redact(cause.message ?: cause.javaClass.simpleName).take(500)
             throw IllegalStateException("$key: ${failures[key]}", error)
         }
     }
@@ -83,13 +89,12 @@ class ServerWorkspace(
         var count = 0
         val errors = mutableListOf<String>()
         for (entry in inventory()) {
-            if (!entry.built || (!force && entry.sourceId != null && entry.error == null)) {
+            if (!entry.built) {
                 if (entry.error != null) errors.add("${entry.target.key}: ${entry.error}")
                 continue
             }
             try {
-                reload(entry.target)
-                count++
+                if (load(entry.target, force || entry.error != null) != null) count++
             } catch (e: IllegalStateException) {
                 errors.add(e.message ?: entry.target.key)
             }

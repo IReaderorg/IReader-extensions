@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>IReader · Source Lab</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <button id="open-picker" class="square mobile" aria-label="Choose source" aria-controls="picker" aria-expanded="false" data-icon="menu"></button>
+    <a class="brand" href="/" aria-label="IReader Source Lab">
+      <img src="/assets/mark.svg" width="35" height="35" alt="">
+      <span>IReader</span><span class="subbrand">Source Lab</span>
+    </a>
+    <div class="tools">
+      <button id="watch" data-icon="watch" aria-pressed="false" title="Rebuild on file changes"><span>Watch files</span></button>
+      <button id="scan" data-icon="refresh" title="Scan for new debug APKs" aria-label="Rescan sources"><span>Rescan</span></button>
+      <button id="theme" class="square" data-icon="moon" title="Switch theme" aria-label="Switch theme"></button>
+    </div>
+  </header>
+  <div id="shade" hidden></div>
+  <aside id="picker" aria-label="Sources">
+    <div class="filters">
+      <div class="row">
+        <h2>Sources</h2>
+        <span id="count" class="count"></span>
+        <button id="close-picker" class="mobile square" data-icon="close" aria-label="Close source list"></button>
+      </div>
+      <label class="find" data-icon="search">
+        <input id="filter" aria-label="Filter sources" type="search" placeholder="Find a source" autocomplete="off">
+        <kbd>/</kbd>
+      </label>
+      <div class="row selects">
+        <select id="lang" aria-label="Language"><option value="">All languages</option></select>
+        <select id="status" aria-label="Build status">
+          <option value="">All states</option><option value="ready">Ready</option>
+          <option value="build">Unbuilt</option><option value="built">Built</option><option value="issue">Errors</option>
+        </select>
+      </div>
+    </div>
+    <nav id="sources" aria-label="Choose a source"></nav>
+    <footer><span class="dot" id="connection"></span><span id="connection-text">Connecting…</span></footer>
+  </aside>
+  <main id="main">
+    <section id="startup" role="status"><h1>Loading sources…</h1></section>
+    <div id="workspace" hidden>
+      <div class="heading">
+        <div>
+          <div class="row title">
+            <h1 id="name" dir="auto"></h1>
+            <span id="state" class="badge"></span>
+          </div>
+          <div class="subtitle" id="subtitle"></div>
+        </div>
+        <div class="actions">
+          <button id="reload" data-icon="refresh" title="Load the current debug APK">Reload</button>
+          <button id="build" data-icon="build">Build &amp; load</button>
+        </div>
+      </div>
+      <div id="job" aria-live="polite" hidden></div>
+      <div id="load-error" role="alert" class="warning" hidden></div>
+      <nav class="tabs" aria-label="Workspace">
+        <button data-tab="checks" data-icon="test">Checks</button>
+        <button data-tab="browse" data-icon="books">Browse</button>
+        <button data-tab="logs" data-icon="log">Logs</button>
+      </nav>
+      <section id="checks" class="checks">
+        <div class="panel run">
+          <div class="row between"><h2>Source checks</h2><span id="summary" aria-live="polite"></span></div>
+          <p class="hint" id="check-hint">Run a live check from the first listing through chapter content.</p>
+          <form id="check-form" class="row">
+            <input type="search" id="check-query" aria-label="Optional title for search" placeholder="Book title (optional)" maxlength="512">
+            <button type="submit" id="run" data-icon="play" class="primary">Run checks</button>
+          </form>
+          <ol id="steps" aria-label="Check results"></ol>
+          <div id="report"></div>
+        </div>
+        <div class="panel facts">
+          <h2>Source details</h2>
+          <div id="facts"></div>
+        </div>
+      </section>
+      <section id="browse" hidden></section>
+      <section id="logs" class="panel" hidden>
+        <div class="row between wrap">
+          <h2>Server logs</h2>
+          <div class="row wrap">
+            <button id="refresh-logs" data-icon="refresh">Refresh</button>
+            <button id="save-logs" data-icon="download">Save</button>
+            <button id="clear-logs">Clear</button>
+          </div>
+        </div>
+        <div class="row log-filters">
+          <input id="log-filter" type="search" placeholder="Find a message or tag" aria-label="Filter logs">
+          <select id="log-level" aria-label="Minimum log level">
+            <option value="">All levels</option><option>Debug</option><option>Info</option><option>Warn</option><option>Error</option>
+          </select>
+          <label><input type="checkbox" id="auto-logs"> Auto-refresh</label>
+        </div>
+        <div id="entries"></div>
+      </section>
+    </div>
+  </main>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

@@ -49,10 +49,33 @@ class BuildManagerTest {
             output.resolve("old.apk").createNewFile()
             assertNull(individual.apk(dir))
             val current = output.resolve("current.apk").apply { createNewFile() }
-            metadata.writeText("""{"elements":[{"outputFile":"current.apk"}]}""")
+            val target = individual.copy(packageName = "ireader.folder.ar")
+            metadata.writeText("""{"applicationId":"ireader.folder.ar","elements":[{"versionName":"2.1","outputFile":"current.apk"}]}""")
+            assertEquals(current, target.apk(dir))
+            assertNull(target.copy(version = "2.2").apk(dir))
+            assertNull(target.copy(packageName = "ireader.other.ar").apk(dir))
             assertEquals(current, individual.apk(dir))
-            metadata.writeText("""{"elements":[{"outputFile":"../escape.apk"}]}""")
+            metadata.writeText("""{"elements":[{"versionName":"2.1","outputFile":"../escape.apk"}]}""")
             assertNull(individual.apk(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unchangedArtifactSkipsConversionAndChangedContentsDoNot() {
+        val dir = Files.createTempDirectory("rescan").toFile()
+        try {
+            val apk = dir.resolve("same.apk").apply { writeText("first") }
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(apk.readBytes()).toHexString()
+            val loader = Dex2JarLoader(dir)
+            SourceManager().use { manager ->
+                val dependencies = manager.dependencies("shared")
+                assertNull(loader.loadIfChanged(apk, dependencies, hash))
+                apk.writeText("other")
+                // The deliberately invalid replacement must be passed through conversion.
+                assertFails { loader.loadIfChanged(apk, dependencies, hash) }
+            }
         } finally {
             dir.deleteRecursively()
         }
