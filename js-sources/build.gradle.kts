@@ -274,14 +274,14 @@ kotlin {
 // first; a single `assembleRelease repo` hits it directly.
 val jsKspTaskPaths = jsSources.map { "${it.projectPath}:ksp${it.flavorTaskName}ReleaseKotlin" }
 
-val copyKspGeneratedFiles by tasks.registering(Copy::class) {
+val copyKspGeneratedFiles by tasks.registering(Sync::class) {
     group = "js"
     dependsOn(jsKspTaskPaths)
     jsSources.forEach { from(it.generatedDir) { include("**/js/**/*.kt"); exclude("**/Extension.kt") } }
     into(layout.buildDirectory.dir("ksp-js-sources"))
 }
 
-val copyJsRegistrationFiles by tasks.registering(Copy::class) {
+val copyJsRegistrationFiles by tasks.registering(Sync::class) {
     group = "js"
     dependsOn(jsKspTaskPaths)
     jsSources.forEach {
@@ -310,7 +310,10 @@ tasks.register("createSourceIndex") {
     val minJsonContent = jsIndexMinJson
     val prettyJsonContent = jsIndexPrettyJson
     val sourceCount = jsSourceCount
-    
+
+    // A restricted module build and a full build can share this output directory.
+    inputs.property("compactIndex", minJsonContent)
+    inputs.property("formattedIndex", prettyJsonContent)
     outputs.file(outputDir.map { it.file("js-index.json") })
     outputs.file(outputDir.map { it.file("js-index.min.json") })
     

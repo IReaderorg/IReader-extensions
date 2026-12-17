@@ -1,7 +1,7 @@
 listOf("ar").map { lang ->
     Extension(
         name = "NovelTime",
-        versionCode = 2,
+        versionCode = 3,
         libVersion = "2",
         lang = lang,
         description = "نوفل تايم - روايات ويب مترجمة للعربية",

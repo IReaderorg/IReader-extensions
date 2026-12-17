@@ -83,6 +83,16 @@ def parse_args(argv=None):
     return args
 
 
+def build_and_check(serial, assets):
+    def adb(*command):
+        return subprocess.check_output(["adb", "-s", serial, *command], text=True, timeout=240)
+
+    wrapper = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    subprocess.run([str(wrapper), "-p", str(HERE), "--no-configuration-cache", "--max-workers=2",
+            f"-PsampleAssets={assets}", "assembleDebug"], cwd=ROOT, check=True)
+    run_test(adb, HERE / "build/outputs/apk/debug/SourceCheck-debug.apk")
+
+
 def main():
     args = parse_args()
     sample = {"query": args.query or "", "path": args.path or "",
@@ -92,17 +102,11 @@ def main():
     if args.chapter is not None:
         sample["number"] = args.chapter
 
-    def adb(*command):
-        return subprocess.check_output(["adb", "-s", args.serial, *command], text=True, timeout=240)
-
     source = extension(args.module, args.flavor)
-    wrapper = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
     with tempfile.TemporaryDirectory() as temp:
         shutil.copyfile(source, Path(temp) / "extension.apk")
         (Path(temp) / "sample.json").write_text(json.dumps(sample), encoding="utf-8")
-        subprocess.run([str(wrapper), "-p", str(HERE), "--no-configuration-cache", "--max-workers=2",
-                        f"-PsampleAssets={temp}", "assembleDebug"], cwd=ROOT, check=True)
-        run_test(adb, HERE / "build/outputs/apk/debug/SourceCheck-debug.apk")
+        build_and_check(args.serial, temp)
 
 
 if __name__ == "__main__":

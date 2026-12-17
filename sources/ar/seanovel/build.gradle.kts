@@ -1,7 +1,7 @@
 listOf("ar").map { lang ->
     Extension(
         name = "SeaNovel",
-        versionCode = 2,
+        versionCode = 3,
         libVersion = "2",
         lang = lang,
         description = "روايات عربية مترجمة - بحر الروايات",

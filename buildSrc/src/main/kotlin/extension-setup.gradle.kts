@@ -101,11 +101,11 @@ android {
         val extension = currentExtension() ?: return@all
         outputs.all {
             this as BaseVariantOutputImpl
-            val nameLower = extension.name.lowercase()
-            outputFileName = "ireader-${extension.lang}-${nameLower}-v${extension.versionName}.apk"
+            outputFileName = "${extension.artifactName}.apk"
             processManifestForExtension(extension)
         }
     }
+    packaging.resources.excludes += "ireadertests/**"
     dependenciesInfo {
         includeInApk = false
     }
@@ -121,6 +121,31 @@ android {
         }
         buildTypes.all {
             signingConfig = signingConfigs.getByName("release")
+        }
+    }
+}
+
+// Some generated integration suites call live websites. Keep these separate
+// from offline tests and the one-chapter sourceSmoke command.
+val generatedIntegrationTests = providers.gradleProperty("generatedIntegrationTests").orNull == "true"
+
+// KSP discovers SOURCE-retained test annotations in the main compilation.
+// Expose its test sources only to the corresponding unit test variant.
+extensionList.forEach { extension ->
+    listOf("Debug", "Release").forEach { type ->
+        val variant = extension.flavor + type
+        val suffix = variant.replaceFirstChar { it.uppercase() }
+        val generatedTests = tasks.register<Sync>("prepare${suffix}SourceTests") {
+            dependsOn("ksp${suffix}Kotlin")
+            from(layout.buildDirectory.dir("generated/ksp/$variant/resources/ireadertests")) {
+                include("**/*UnitTest.kttest")
+                if (generatedIntegrationTests) include("**/*IntegrationTest.kttest")
+                rename { it.removeSuffix(".kttest") + ".kt" }
+            }
+            into(layout.buildDirectory.dir("generated/sourceTests/$variant"))
+        }
+        tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+            if (name == "compile${suffix}UnitTestKotlin") source(generatedTests)
         }
     }
 }
@@ -194,28 +219,38 @@ tasks.configureEach {
     }
 }
 
-// Generate JAR for each extension (for Desktop/JVM use)
-tasks.register<Jar>("extensionJar") {
+// Build one JVM artifact from the same Kotlin compilation as each selected APK.
+// A project-wide JAR would contain duplicate tachiyomix.extension.Extension classes.
+val buildType = if (gradle.startParameter.taskNames.any { it.endsWith("Debug") } &&
+    gradle.startParameter.taskNames.none { it.endsWith("Release") }) "debug" else "release"
+val desktopJars = tasks.register("extensionJar") {
     group = "build"
-    description = "Create JAR containing all extension classes"
-
-    archiveBaseName.set("${project.name}-extensions")
-    archiveVersion.set("1.0.0")
-
-    from(android.sourceSets.getByName("main").java.srcDirs)
-    extensionList.forEach { extension ->
-        from(android.sourceSets.getByName(extension.flavor).java.srcDirs)
+    description = "Package each extension as a separate desktop JAR"
+}
+val repository = rootProject.tasks.named<RepoTask>("repo")
+val aapt = androidComponents.sdkComponents.aapt2.flatMap { it.executable }
+repository.configure { aapt2Executable.convention(aapt) }
+extensionList.forEach { extension ->
+    val variant = extension.flavor + buildType.replaceFirstChar { it.uppercase() }
+    val suffix = variant.replaceFirstChar { it.uppercase() }
+    val baseName = extension.artifactName
+    val apk = layout.buildDirectory.file("outputs/apk/${extension.flavor}/$buildType/$baseName.apk")
+    val desktopJar = tasks.register<Jar>("package${suffix}Desktop") {
+        archiveFileName.set("$baseName.jar")
+        destinationDirectory.set(layout.buildDirectory.dir("outputs/desktop/$variant"))
+        val compile = tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compile${suffix}Kotlin")
+        from(compile.flatMap { it.destinationDirectory })
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
     }
-
-    manifest {
-        attributes(
-            "Implementation-Title" to project.name,
-            "Implementation-Version" to "1.0.0"
-        )
+    desktopJars.configure { dependsOn(desktopJar) }
+    val assemblePath = "$path:assemble$suffix"
+    repository.configure {
+        dependsOn(assemblePath, desktopJar)
+        apkFiles.from(apk)
+        jarFiles.from(desktopJar.flatMap { it.archiveFile })
     }
 }
-
-tasks.findByName("repo")?.finalizedBy("extensionJar")
 
 // Dependencies
 dependencies {
@@ -235,18 +270,9 @@ dependencies {
     compileOnly(libs.findLibrary("ktor-android").get())
     compileOnly(libs.findLibrary("ktor-okhttp").get())
 
-    // Test dependencies for KSP-generated tests
-    // compileOnly for main source set (so generated tests compile)
-    compileOnly(libs.findLibrary("kotlin-test").get())
-    compileOnly(libs.findLibrary("kotlin-test-junit").get())
-    compileOnly(libs.findLibrary("junit4").get())
-    compileOnly(libs.findLibrary("coroutines").get())
-    compileOnly(libs.findLibrary("robolectric").get())
-    compileOnly(libs.findLibrary("testRunner").get())
-    compileOnly(libs.findLibrary("extJunit").get())
-    compileOnly("androidx.test:core:1.6.1")
+    compileOnly(libs.findLibrary("kotlinx-coroutines-core").get())
 
-    // testImplementation for actual test execution
+    // Fixture and generated tests
     testImplementation(libs.findLibrary("kotlin-test").get())
     testImplementation(libs.findLibrary("kotlin-test-junit").get())
     testImplementation(libs.findLibrary("junit4").get())
