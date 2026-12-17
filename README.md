@@ -34,7 +34,7 @@ Gradle shortcuts are also available. Use `.\gradlew.bat` instead of `./gradlew` 
 
 ## Contribute
 
-Read the [contribution guide](tutorial/CONTRIBUTING.md) and [source maintenance guide](AGENTS.md). Start a new source with `python scripts/add-source.py`. Adapt the template to the site's real responses and add a regression test. See [NovelDex](sources/en/noveldex) for an example and [common utilities](common/README.md) for shared parsers.
+Read the [contribution guide](tutorial/CONTRIBUTING.md) and [source maintenance guide](AGENTS.md). [Start a new source](docs/ADD_SOURCE_GUIDE.md) with `python scripts/add-source.py`. Adapt the template to the site's real responses and add a regression test. See [NovelDex](sources/en/noveldex) for an example and [common utilities](common/README.md) for shared parsers.
 
 For multiple modules, use the lightweight scripts.
 

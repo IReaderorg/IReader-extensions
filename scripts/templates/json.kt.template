@@ -1,0 +1,76 @@
+package ireader.@PACKAGE@
+
+import io.ktor.client.request.*
+import io.ktor.client.statement.bodyAsText
+import ireader.core.source.Dependencies
+import ireader.core.source.SourceFactory
+import ireader.core.source.findInstance
+import ireader.core.source.model.*
+import kotlinx.serialization.json.*
+import tachiyomix.annotations.AutoSourceId
+import tachiyomix.annotations.Extension
+
+@Extension
+@AutoSourceId(seed = "@CLASS@")
+abstract class @CLASS@(deps: Dependencies) : SourceFactory(deps = deps) {
+    override val lang = "@LANG@"
+    override val baseUrl = @BASE_URL@
+    override val name = "@CLASS@"
+    override val id: Long get() = @CLASS@SourceId.ID
+    override val contentFetcher = SourceFactory.Content(pageContentSelector = ".chapter-content p")
+
+    override fun getFilters(): FilterList = listOf(Filter.Title())
+    override fun getCommands(): CommandList = listOf(Command.Content.Fetch())
+
+    override suspend fun getMangaList(sort: Listing?, page: Int) = loadBooks("", page)
+
+    override suspend fun getMangaList(filters: FilterList, page: Int) =
+        loadBooks(filters.findInstance<Filter.Title>()?.value.orEmpty(), page)
+
+    private suspend fun loadBooks(title: String, page: Int): MangasPageInfo {
+        val endpoint = if (title.isBlank()) "novels" else "search"
+        val request = requestBuilder("$baseUrl/api/$endpoint").apply {
+            parameter("page", page)
+            if (title.isBlank()) parameter("limit", 20) else parameter("q", title)
+        }
+        val json = Json.parseToJsonElement(client.get(request).bodyAsText()).jsonObject
+        val books = json.getValue("data").jsonArray.map { element ->
+            val book = element.jsonObject
+            val slug = book.getValue("slug").jsonPrimitive.content
+            MangaInfo(
+                key = "$baseUrl/novel/$slug",
+                title = book.getValue("title").jsonPrimitive.content,
+                cover = book["cover"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            )
+        }
+        return MangasPageInfo(books, json["hasMore"]?.jsonPrimitive?.booleanOrNull ?: false)
+    }
+
+    private suspend fun bookData(book: MangaInfo, path: String): JsonObject {
+        val slug = book.key.trimEnd('/').substringAfterLast('/')
+        val body = client.get(requestBuilder("$baseUrl/api/novel/$slug$path")).bodyAsText()
+        return Json.parseToJsonElement(body).jsonObject
+    }
+
+    override suspend fun getMangaDetails(manga: MangaInfo, commands: CommandList): MangaInfo {
+        val book = bookData(manga, "")
+        return manga.copy(
+            title = book["title"]?.jsonPrimitive?.contentOrNull ?: manga.title,
+            cover = book["cover"]?.jsonPrimitive?.contentOrNull ?: manga.cover,
+            description = book["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            author = book["author"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+    }
+
+    override suspend fun getChapterList(manga: MangaInfo, commands: CommandList): List<ChapterInfo> {
+        val chapters = bookData(manga, "/chapters").getValue("chapters").jsonArray
+        return chapters.map { entry ->
+            val chapter = entry.jsonObject
+            val number = chapter.getValue("number").jsonPrimitive.content
+            ChapterInfo(
+                name = chapter.getValue("title").jsonPrimitive.content,
+                key = "${manga.key.trimEnd('/')}/chapter/$number",
+            )
+        }.reversed()
+    }
+}
