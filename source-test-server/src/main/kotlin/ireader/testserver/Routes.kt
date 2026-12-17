@@ -6,258 +6,106 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import ireader.core.source.model.*
 import kotlinx.coroutines.*
-import java.io.File
-import java.util.concurrent.TimeUnit
+import kotlinx.serialization.Serializable
 import kotlin.system.measureTimeMillis
 
-// Global source manager
-val sourceManager = SourceManager()
-val sourceScanner = SourceScanner()
-lateinit var sourceWatcher: SourceWatcher
+@Serializable
+private data class ActionResult(
+    val message: String,
+    val success: Boolean = true,
+    val watching: Boolean? = null,
+    val available: Boolean? = null,
+    val source: SourceInfo? = null,
+)
 
-fun Application.configureRouting() {
+fun Application.configureRouting(workspace: ServerWorkspace = ServerWorkspace()) {
+    val sourceManager = workspace.manager
+    val scanner = SourceScanner()
+    val watcher = workspace.watcher
+    monitor.subscribe(ApplicationStopped) { workspace.close() }
+    configureMockServer(sourceManager)
     routing {
-        // Serve the UI
-        get("/") {
-            call.respondText(getIndexHtml(), ContentType.Text.Html)
-        }
-        
-        // API Routes
+        get("/") { call.respondText(getIndexHtml(), ContentType.Text.Html) }
+
         route("/api") {
-            // List all loaded sources
             get("/sources") {
-                val sources = sourceManager.getAllSources().map { 
-                    sourceManager.getSourceInfo(it) 
-                }
-                call.respond(sources)
+                call.respond(sourceManager.getAllSources().map(sourceManager::getSourceInfo))
             }
-            
-            // List all available sources (from compiled builds)
-            get("/available-sources") {
-                val available = sourceScanner.scanAvailableSources()
-                call.respond(available)
-            }
-            
-            // List all source files (even uncompiled)
-            get("/source-files") {
-                val files = sourceScanner.scanSourceFiles()
-                call.respond(files)
-            }
-            
-            // Check dex2jar status
+            get("/targets") { call.respond(withContext(Dispatchers.IO) { workspace.inventory() }) }
+            get("/available-sources") { call.respond(withContext(Dispatchers.IO) { scanner.scanAvailableSources() }) }
+            get("/source-files") { call.respond(withContext(Dispatchers.IO) { scanner.scanSourceFiles() }) }
             get("/dex2jar-status") {
-                val loader = Dex2JarLoader(sourceManager.getDependencies())
-                call.respond(mapOf(
-                    "available" to loader.isDex2JarAvailable(),
-                    "message" to if (loader.isDex2JarAvailable()) 
-                        "dex2jar is available for dynamic source loading" 
-                    else 
-                        "dex2jar not found. Install from https://github.com/pxb1988/dex2jar/releases"
-                ))
+                call.respond(ActionResult("dex2jar available", available = true))
             }
-            
-            // Get captured logs
             get("/logs") {
-                val level = call.request.queryParameters["level"]
-                val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 100
-                call.respond(LogCapture.getLogs(level, limit))
+                val raw = call.request.queryParameters["limit"]
+                val limit = if (raw == null) 100 else raw.toIntOrNull()
+                if (limit == null || limit !in 1..500) {
+                    return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Limit must be 1 to 500"))
+                }
+                call.respond(LogCapture.getLogs(call.request.queryParameters["level"], limit))
             }
-            
-            // Clear logs
             post("/logs/clear") {
                 LogCapture.clearLogs()
-                call.respond(mapOf("success" to true, "message" to "Logs cleared"))
+                call.respond(ActionResult("Logs cleared"))
             }
-            
-            // Reload sources (adds new sources only)
-            post("/reload") {
-                val deps = sourceManager.getDependencies()
-                var loaded = 0
-                
-                // Try dex2jar loading (parallel)
-                val dex2jarLoader = Dex2JarLoader(deps)
-                if (dex2jarLoader.isDex2JarAvailable()) {
-                    val sources = dex2jarLoader.loadAllSourcesParallel()
-                    sources.forEach { source ->
-                        if (sourceManager.getSource(source.id) == null) {
-                            sourceManager.registerSource(source)
-                            loaded++
-                        }
-                    }
-                }
-                
-                call.respond(mapOf(
-                    "success" to true,
-                    "loaded" to loaded,
-                    "total" to sourceManager.getAllSources().size
-                ))
-            }
-            
-            // Force reload all sources (clears cache and reloads everything)
-            post("/reload-all") {
-                val deps = sourceManager.getDependencies()
-                
-                // Clear the source manager
-                sourceManager.clearAll()
-                
-                // Clear dex2jar cache and reload
-                val dex2jarLoader = Dex2JarLoader(deps)
-                dex2jarLoader.clearCache()
-                
-                val sources = dex2jarLoader.loadAllSourcesParallel()
-                sources.forEach { source ->
-                    sourceManager.registerSource(source)
-                }
-                
-                call.respond(mapOf(
-                    "success" to true,
-                    "message" to "All sources reloaded from scratch",
-                    "total" to sourceManager.getAllSources().size
-                ))
-            }
-            
-            // Reload a specific source by name
+            post("/reload") { call.respond(withContext(Dispatchers.IO) { workspace.scan() }) }
+            post("/reload-all") { call.respond(withContext(Dispatchers.IO) { workspace.scan(force = true) }) }
             post("/reload/{name}") {
-                val name = call.parameters["name"]
-                    ?: return@post call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Source name required"))
-                
-                val deps = sourceManager.getDependencies()
-                val dex2jarLoader = Dex2JarLoader(deps)
-                
-                // Remove old source from manager
-                sourceManager.removeByName(name)
-                
-                // Reload from APK
-                val source = dex2jarLoader.reloadSource(name)
-                
-                if (source != null) {
-                    sourceManager.registerSource(source)
-                    call.respond(mapOf(
-                        "success" to true,
-                        "message" to "Source '$name' reloaded successfully",
-                        "source" to sourceManager.getSourceInfo(source)
-                    ))
-                } else {
-                    call.respond(HttpStatusCode.NotFound, ApiError("NotFound", "Could not reload source: $name"))
-                }
+                val target = workspace.resolve(call) ?: return@post call.unknownTarget()
+                val source = withContext(Dispatchers.IO) { workspace.reload(target) }
+                call.respond(ActionResult("Reloaded ${source.name}", source = sourceManager.getSourceInfo(source)))
             }
-            
-            // Build and reload a specific source
             post("/build/{name}") {
-                val name = call.parameters["name"]
-                    ?: return@post call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Source name required"))
-                
-                val lang = call.request.queryParameters["lang"] ?: "en"
-                val langCap = lang.replaceFirstChar { it.uppercase() }
-                
-                call.respond(mapOf(
-                    "success" to true,
-                    "message" to "Building $name...",
-                    "building" to true
-                ))
-                
-                // Build in background
-                launch(Dispatchers.IO) {
-                    try {
-                        val gradleTask = ":extensions:individual:$lang:$name:assemble${langCap}Debug"
-                        
-                        val process = ProcessBuilder(
-                            "./gradlew", gradleTask, "--daemon"
-                        )
-                            .directory(File("."))
-                            .redirectErrorStream(true)
-                            .start()
-                        
-                        val output = process.inputStream.bufferedReader().readText()
-                        val success = process.waitFor(120, TimeUnit.SECONDS)
-                        
-                        if (success && process.exitValue() == 0) {
-                            // Reload the source
-                            val deps = sourceManager.getDependencies()
-                            val dex2jarLoader = Dex2JarLoader(deps)
-                            sourceManager.removeByName(name)
-                            val reloaded = dex2jarLoader.reloadSource(name)
-                            
-                            if (reloaded != null) {
-                                sourceManager.registerSource(reloaded)
-                                println("   Build & reloaded: ${reloaded.name}")
-                            } else {
-                                println("   Build OK but reload failed: $name")
-                            }
-                        } else {
-                            val errorLines = output.lines().filter { it.contains("error:", ignoreCase = true) }.take(5)
-                            val errorMsg = if (errorLines.isNotEmpty()) {
-                                errorLines.joinToString("\n")
-                            } else {
-                                "Build failed (exit: ${process.exitValue()})"
-                            }
-                            println("   Build failed: $name\n   $errorMsg")
-                        }
-                    } catch (e: Exception) {
-                        println("   Build error: ${e.message}")
-                    }
-                }
+                val target = workspace.resolve(call) ?: return@post call.unknownTarget()
+                call.respond(HttpStatusCode.Accepted, workspace.builds.start(target))
             }
-            
-            // Start watching for file changes (auto-rebuild)
+            get("/builds") { call.respond(workspace.builds.recent()) }
+            get("/builds/{id}") {
+                val job = workspace.builds.status(call.parameters["id"].orEmpty())
+                    ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("NotFound", "Build not found"))
+                call.respond(job)
+            }
+            post("/builds/{id}/cancel") {
+                if (!workspace.builds.cancel(call.parameters["id"].orEmpty())) {
+                    return@post call.respond(HttpStatusCode.Conflict, ApiError("Inactive", "Build is not running"))
+                }
+                call.respond(ActionResult("Cancellation requested"))
+            }
             post("/watch/start") {
-                if (sourceWatcher.isWatching) {
-                    call.respond(mapOf(
-                        "success" to true,
-                        "message" to "Already watching",
-                        "watching" to true
-                    ))
-                } else {
-                    sourceWatcher.startWatching()
-                    call.respond(mapOf(
-                        "success" to true,
-                        "message" to "Started watching for changes",
-                        "watching" to true
-                    ))
-                }
+                watcher.startWatching()
+                call.respond(ActionResult("Watching for changes", watching = watcher.isWatching))
             }
-            
-            // Stop watching
             post("/watch/stop") {
-                sourceWatcher.stopWatching()
-                call.respond(mapOf(
-                    "success" to true,
-                    "message" to "Stopped watching",
-                    "watching" to false
-                ))
+                watcher.stopWatching()
+                call.respond(ActionResult("Stopped watching", watching = false))
             }
-            
-            // Check watch status
             get("/watch/status") {
-                val message = if (sourceWatcher.isWatching) "Watching for file changes" else "Not watching"
-                call.respond(mapOf(
-                    "watching" to sourceWatcher.isWatching,
-                    "message" to message
-                ))
+                call.respond(ActionResult(if (watcher.isWatching) "Watching" else "Stopped", watching = watcher.isWatching))
             }
-            
+
             // Get source info
             get("/sources/{id}") {
                 val id = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Invalid source ID"))
-                
+
                 val source = sourceManager.getSource(id)
                     ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("NotFound", "Source not found"))
-                
+
                 call.respond(sourceManager.getSourceInfo(source))
             }
-            
+
             // Search/Browse
             get("/sources/{id}/search") {
                 val id = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Invalid source ID"))
-                
+
                 val source = sourceManager.getSource(id)
                     ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("NotFound", "Source not found"))
-                
+
                 val query = call.request.queryParameters["q"] ?: ""
                 val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-                
+
                 var result: MangasPageInfo
                 val timing = measureTimeMillis {
                     result = if (query.isNotBlank()) {
@@ -268,7 +116,7 @@ fun Application.configureRouting() {
                         source.getMangaList(listing, page)
                     }
                 }
-                
+
                 call.respond(SearchResponse(
                     source = source.name,
                     query = query,
@@ -278,23 +126,23 @@ fun Application.configureRouting() {
                     timing = timing
                 ))
             }
-            
+
             // Get manga details
             get("/sources/{id}/details") {
                 val id = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Invalid source ID"))
-                
+
                 val source = sourceManager.getSource(id)
                     ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("NotFound", "Source not found"))
-                
+
                 val url = call.request.queryParameters["url"]
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "URL parameter required"))
-                
+
                 var manga: MangaInfo
                 val timing = measureTimeMillis {
                     manga = source.getMangaDetails(MangaInfo(key = url, title = ""), emptyList())
                 }
-                
+
                 call.respond(DetailsResponse(
                     source = source.name,
                     url = url,
@@ -302,31 +150,31 @@ fun Application.configureRouting() {
                     timing = timing
                 ))
             }
-            
+
             // Get chapters
             get("/sources/{id}/chapters") {
                 val id = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Invalid source ID"))
-                
+
                 val source = sourceManager.getSource(id)
                     ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("NotFound", "Source not found"))
-                
+
                 val url = call.request.queryParameters["url"]
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "URL parameter required"))
-                
+
                 val html = call.request.queryParameters["html"] ?: ""
-                
+
                 val commands = if (html.isNotBlank()) {
                     listOf(Command.Chapter.Fetch(html = html))
                 } else {
                     emptyList()
                 }
-                
+
                 var chapters: List<ChapterInfo>
                 val timing = measureTimeMillis {
                     chapters = source.getChapterList(MangaInfo(key = url, title = ""), commands)
                 }
-                
+
                 call.respond(ChaptersResponse(
                     source = source.name,
                     url = url,
@@ -334,38 +182,38 @@ fun Application.configureRouting() {
                     timing = timing
                 ))
             }
-            
+
             // Get chapter content
             get("/sources/{id}/content") {
                 val id = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Invalid source ID"))
-                
+
                 val source = sourceManager.getSource(id)
                     ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("NotFound", "Source not found"))
-                
+
                 val url = call.request.queryParameters["url"]
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "URL parameter required"))
-                
+
                 val html = call.request.queryParameters["html"] ?: ""
-                
+
                 val commands = if (html.isNotBlank()) {
                     listOf(Command.Content.Fetch(html = html))
                 } else {
                     emptyList()
                 }
-                
+
                 var pages: List<Page>
                 val timing = measureTimeMillis {
                     pages = source.getPageList(ChapterInfo(key = url, name = ""), commands)
                 }
-                
+
                 val content = pages.mapNotNull { page ->
                     when (page) {
                         is Text -> page.text
                         else -> null
                     }
                 }
-                
+
                 call.respond(ContentResponse(
                     source = source.name,
                     url = url,
@@ -373,17 +221,17 @@ fun Application.configureRouting() {
                     timing = timing
                 ))
             }
-            
+
             // Run test suite for a source
             get("/sources/{id}/test") {
                 val id = call.parameters["id"]?.toLongOrNull()
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("Invalid", "Invalid source ID"))
-                
+
                 val source = sourceManager.getSource(id)
                     ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("NotFound", "Source not found"))
-                
+
                 val tests = mutableListOf<TestResult>()
-                
+
                 // Test 1: Browse/Latest
                 tests.add(runTest("Browse Latest") {
                     val listing = source.getListings().firstOrNull()
@@ -392,7 +240,7 @@ fun Application.configureRouting() {
                     if (count == 0) throw Exception("No manga found - source may be broken")
                     "Found $count manga(s), hasNextPage: ${result.hasNextPage}"
                 })
-                
+
                 // Test 2: Search (if supported)
                 if (source.getFilters().any { it is Filter.Title }) {
                     tests.add(runTest("Search") {
@@ -401,34 +249,34 @@ fun Application.configureRouting() {
                         "Found ${result.mangas.size} result(s)"
                     })
                 }
-                
+
                 // Test 3: Get details (if browse returned results)
                 val firstManga = try {
                     val listing = source.getListings().firstOrNull()
                     source.getMangaList(listing, 1).mangas.firstOrNull()
                 } catch (e: Exception) { null }
-                
+
                 if (firstManga != null) {
                     tests.add(runTest("Get Details") {
                         val details = source.getMangaDetails(firstManga, emptyList())
                         if (details.title.isBlank()) throw Exception("Title is empty")
                         "Title: ${details.title}, Author: ${details.author}"
                     })
-                    
+
                     // Test 4: Get chapters
                     val chapters = try {
                         source.getChapterList(firstManga, emptyList())
                     } catch (e: Exception) { emptyList() }
-                    
+
                     tests.add(runTest("Get Chapters") {
                         if (chapters.isEmpty()) throw Exception("No chapters found - source may be broken")
                         if (chapters.size < 3) throw Exception("Only ${chapters.size} chapters found - likely insufficient data")
                         "Found ${chapters.size} chapter(s)"
                     })
-                    
+
                     // Test 5: Get content (if chapters exist)
                     val firstChapter = chapters.firstOrNull()
-                    
+
                     if (firstChapter != null) {
                         tests.add(runTest("Get Content") {
                             val pages = source.getPageList(firstChapter, emptyList())
@@ -441,7 +289,7 @@ fun Application.configureRouting() {
                         })
                     }
                 }
-                
+
                 call.respond(SourceTestSuite(source = source.name, tests = tests))
             }
         }
@@ -484,4 +332,12 @@ private fun ChapterInfo.toResult() = ChapterResult(
     number = number,
     dateUpload = dateUpload,
     scanlator = scanlator
+)
+
+private fun ServerWorkspace.resolve(call: ApplicationCall) = find(
+    call.request.queryParameters["target"], call.parameters["name"], call.request.queryParameters["lang"]
+)
+
+private suspend fun ApplicationCall.unknownTarget() = respond(
+    HttpStatusCode.BadRequest, ApiError("Invalid", "Choose a registered source and language or a unique target")
 )

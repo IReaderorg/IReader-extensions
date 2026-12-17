@@ -683,7 +683,7 @@ fun getIndexHtml(): String {
             resultsArea.innerHTML = '<div class="loading"><div class="spinner"></div> Reloading source...</div>';
             
             try {
-                const response = await fetch('/api/reload/' + encodeURIComponent(currentSource.name), { method: 'POST' });
+                const response = await fetch('/api/reload/' + encodeURIComponent(currentSource.name) + '?lang=' + encodeURIComponent(currentSource.lang), { method: 'POST' });
                 const data = await response.json();
                 
                 if (data.success) {
@@ -730,53 +730,30 @@ fun getIndexHtml(): String {
             resultsArea.innerHTML = '<div class="loading"><div class="spinner"></div> Building source with Gradle...<br><small>This may take 30-60 seconds</small></div>';
             
             try {
-                const response = await fetch('/api/build/' + encodeURIComponent(currentSource.name) + '?lang=en', { method: 'POST' });
-                const data = await response.json();
-                
-                statusEl.innerHTML = '⏳ Build started for ' + currentSource.name + ' - waiting...';
-                statusEl.style.color = 'var(--warning)';
-                
-                // Poll for build completion
-                let attempts = 0;
-                const maxAttempts = 60;
-                
-                const pollInterval = setInterval(async () => {
-                    attempts++;
-                    
-                    try {
-                        const srcResponse = await fetch('/api/sources');
-                        const srcData = await srcResponse.json();
-                        const updatedSource = srcData.find(s => s.name === currentSource.name);
-                        
-                        if (updatedSource && updatedSource.id !== currentSource.id) {
-                            clearInterval(pollInterval);
-                            statusEl.innerHTML = '✅ Built & reloaded ' + currentSource.name;
-                            statusEl.style.color = 'var(--success)';
-                            resultsArea.innerHTML = '<div class="card glass"><h3 class="card-title">✅ Build Complete</h3>' +
-                                '<p style="color: var(--text-secondary);">Source <strong>' + currentSource.name + '</strong> has been built and reloaded.</p></div>';
-                            await loadSources();
-                            selectSource(updatedSource.id);
-                        } else if (attempts >= maxAttempts) {
-                            clearInterval(pollInterval);
-                            statusEl.innerHTML = '⚠️ Build timed out - check terminal';
-                            statusEl.style.color = 'var(--warning)';
-                            resultsArea.innerHTML = '<div class="card glass"><h3 class="card-title">⚠️ Build Timed Out</h3>' +
-                                '<p style="color: var(--text-secondary);">The build is taking longer than expected. Check the terminal for progress.</p></div>';
-                        }
-                    } catch (e) {
-                        // Ignore polling errors
-                    }
-                }, 1000);
-                
-            } catch (e) {
-                statusEl.innerHTML = '❌ Build failed';
+                const response = await fetch('/api/build/' + encodeURIComponent(currentSource.name) +
+                    '?lang=' + encodeURIComponent(currentSource.lang), { method: 'POST' });
+                let job = await response.json();
+                if (!response.ok) throw new Error(job.message);
+                while (['queued', 'building', 'reloading'].includes(job.state)) {
+                    statusEl.textContent = job.message;
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    const update = await fetch('/api/builds/' + job.id);
+                    job = await update.json();
+                    if (!update.ok) throw new Error(job.message);
+                }
+                if (job.state !== 'succeeded') throw new Error(job.message);
+                statusEl.textContent = job.message;
+                statusEl.style.color = 'var(--success)';
+                await loadSources();
+                if (currentSourceId === currentSource.id) selectSource(job.sourceId);
+                resultsArea.textContent = job.message;
+            } catch (error) {
+                statusEl.textContent = 'Build failed';
                 statusEl.style.color = 'var(--error)';
-                resultsArea.innerHTML = '<div class="card glass"><h3 class="card-title">❌ Build Failed</h3>' +
-                    '<p style="color: var(--error);">' + (e.message || 'Unknown error') + '</p></div>';
-                console.error('Build source failed:', e);
+                resultsArea.textContent = error.message;
             }
         }
-        
+
         async function loadSources() {
             try {
                 const response = await fetch('/api/sources');
