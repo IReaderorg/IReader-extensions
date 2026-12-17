@@ -27,10 +27,10 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Manages source instances for testing
  */
-class SourceManager {
+class SourceManager : AutoCloseable {
     private val sources = ConcurrentHashMap<Long, CatalogSource>()
-    private val sourcesByName = ConcurrentHashMap<String, CatalogSource>()
-    
+
+
     private val httpClient = HttpClient(OkHttp) {
         install(ContentNegotiation) {
             json(Json {
@@ -45,46 +45,19 @@ class SourceManager {
             }
         }
     }
-    
-    private val dependencies = Dependencies(
+
+    private val preferences = ConcurrentHashMap<String, TestPreferenceStore>()
+
+    fun dependencies(key: String) = Dependencies(
         httpClients = TestHttpClients(httpClient),
-        preferences = TestPreferenceStore()
+        preferences = preferences.computeIfAbsent(key) { TestPreferenceStore() }
     )
-    
-    fun registerSource(source: CatalogSource) {
-        sources[source.id] = source
-        sourcesByName[source.name.lowercase()] = source
-        println("Registered source: ${source.name} (${source.id})")
-    }
-    
+
+    fun registerSource(source: CatalogSource) { sources[source.id] = source }
     fun getSource(id: Long): CatalogSource? = sources[id]
-    
-    fun getSourceByName(name: String): CatalogSource? = sourcesByName[name.lowercase()]
-    
-    fun getAllSources(): List<CatalogSource> = sources.values.toList()
-    
-    fun getDependencies(): Dependencies = dependencies
-    
-    /**
-     * Remove a source by name.
-     */
-    fun removeByName(name: String) {
-        val source = sourcesByName.remove(name.lowercase())
-        if (source != null) {
-            sources.remove(source.id)
-            println("Removed source: ${source.name} (${source.id})")
-        }
-    }
-    
-    /**
-     * Clear all sources.
-     */
-    fun clearAll() {
-        println("Clearing all ${sources.size} sources...")
-        sources.clear()
-        sourcesByName.clear()
-    }
-    
+    fun getAllSources(): List<CatalogSource> = sources.values.sortedWith(compareBy({ it.name }, { it.lang }))
+    override fun close() = httpClient.close()
+
     fun getSourceInfo(source: CatalogSource): SourceInfo {
         val filters = source.getFilters().map { filter ->
             FilterInfo(
@@ -97,13 +70,13 @@ class SourceManager {
                 }
             )
         }
-        
+
         return SourceInfo(
             id = source.id.toString(),  // Convert to string for JavaScript
             name = source.name,
             lang = source.lang,
             baseUrl = (source as? ireader.core.source.HttpSource)?.baseUrl ?: "",
-            hasFilters = source.getFilters().isNotEmpty(),
+            hasFilters = filters.isNotEmpty(),
             hasCommands = source.getCommands().isNotEmpty(),
             filters = filters,
             listings = source.getListings().map { it.name }
@@ -127,32 +100,32 @@ class TestHttpClients(private val client: HttpClient) : HttpClientsInterface {
  * Simple preference store for testing
  */
 class TestPreferenceStore : PreferenceStore {
-    private val prefs = mutableMapOf<String, Any>()
-    
+    private val prefs = ConcurrentHashMap<String, Any>()
+
     override fun getString(key: String, defaultValue: String): Preference<String> {
         return TestPreference(key, defaultValue, prefs)
     }
-    
+
     override fun getLong(key: String, defaultValue: Long): Preference<Long> {
         return TestPreference(key, defaultValue, prefs)
     }
-    
+
     override fun getInt(key: String, defaultValue: Int): Preference<Int> {
         return TestPreference(key, defaultValue, prefs)
     }
-    
+
     override fun getFloat(key: String, defaultValue: Float): Preference<Float> {
         return TestPreference(key, defaultValue, prefs)
     }
-    
+
     override fun getBoolean(key: String, defaultValue: Boolean): Preference<Boolean> {
         return TestPreference(key, defaultValue, prefs)
     }
-    
+
     override fun getStringSet(key: String, defaultValue: Set<String>): Preference<Set<String>> {
         return TestPreference(key, defaultValue, prefs)
     }
-    
+
     override fun <T> getObject(
         key: String,
         defaultValue: T,
@@ -161,7 +134,7 @@ class TestPreferenceStore : PreferenceStore {
     ): Preference<T> {
         return TestPreference(key, defaultValue, prefs)
     }
-    
+
     override fun <T> getJsonObject(
         key: String,
         defaultValue: T,

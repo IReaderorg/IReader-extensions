@@ -17,6 +17,7 @@ object LogCapture {
     private const val MAX_LOGS = 500
     private val formatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
     
+    @kotlinx.serialization.Serializable
     data class LogEntry(
         val timestamp: String,
         val level: String,
@@ -43,7 +44,7 @@ object LogCapture {
                 // Add to buffer
                 logs.addFirst(entry)
                 while (logs.size > MAX_LOGS) {
-                    logs.removeLast()
+                    logs.pollLast()
                 }
                 
                 // Also print to console with color
@@ -77,7 +78,7 @@ object LogCapture {
         } else {
             logs.toList()
         }
-        return filtered.take(limit)
+        return filtered.take(limit.coerceIn(0, MAX_LOGS))
     }
     
     /**

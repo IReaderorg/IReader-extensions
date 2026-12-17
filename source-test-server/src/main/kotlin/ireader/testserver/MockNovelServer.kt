@@ -5,33 +5,32 @@ import io.ktor.server.application.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import ireader.core.source.model.*
-import kotlinx.coroutines.runBlocking
 
-fun Application.configureMockServer() {
+fun Application.configureMockServer(manager: SourceManager) {
     routing {
         route("/browse") {
-            get { call.respondText(generateSourceListPage(), ContentType.Text.Html) }
+            get { call.respondText(manager.generateSourceListPage(), ContentType.Text.Html) }
             get("/{sourceId}") {
                 val sourceId = call.parameters["sourceId"]?.toLongOrNull()
                 val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-                call.respondText(generateExplorePage(sourceId, page), ContentType.Text.Html)
+                call.respondText(manager.generateExplorePage(sourceId, page), ContentType.Text.Html)
             }
             get("/{sourceId}/search") {
                 val sourceId = call.parameters["sourceId"]?.toLongOrNull()
                 val query = call.request.queryParameters["q"] ?: ""
                 val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-                call.respondText(generateSearchPage(sourceId, query, page), ContentType.Text.Html)
+                call.respondText(manager.generateSearchPage(sourceId, query, page), ContentType.Text.Html)
             }
             get("/{sourceId}/novel") {
                 val sourceId = call.parameters["sourceId"]?.toLongOrNull()
                 val url = call.request.queryParameters["url"] ?: ""
-                call.respondText(generateNovelDetailPage(sourceId, url), ContentType.Text.Html)
+                call.respondText(manager.generateNovelDetailPage(sourceId, url), ContentType.Text.Html)
             }
             get("/{sourceId}/read") {
                 val sourceId = call.parameters["sourceId"]?.toLongOrNull()
                 val url = call.request.queryParameters["url"] ?: ""
                 val novelUrl = call.request.queryParameters["novel"] ?: ""
-                call.respondText(generateChapterContentPage(sourceId, url, novelUrl), ContentType.Text.Html)
+                call.respondText(manager.generateChapterContentPage(sourceId, url, novelUrl), ContentType.Text.Html)
             }
         }
     }
@@ -472,7 +471,7 @@ private fun header(sourceId: Long? = null, sourceName: String? = null) = """
 </header>
 """
 
-private fun footer() = """<footer><p>📚 IReader Source Browser • Real data from ${sourceManager.getAllSources().size} loaded sources</p></footer>"""
+private fun footer() = """<footer><p>📚 IReader Source Browser</p></footer>"""
 private fun escHtml(s: String) = s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
 private fun langName(c: String) = when(c){"en"->"🇬🇧 English";"ar"->"🇸🇦 Arabic";"tu"->"🇹🇷 Turkish";"id","in"->"🇮🇩 Indonesian";"cn"->"🇨🇳 Chinese";"es"->"🇪🇸 Spanish";"fr"->"🇫🇷 French";"de"->"🇩🇪 German";"pt"->"🇵🇹 Portuguese";"ru"->"🇷🇺 Russian";"ja"->"🇯🇵 Japanese";"ko"->"🇰🇷 Korean";else->"🌍 ${c.uppercase()}"}
 private fun statusClass(s: Long) = when(s){MangaInfo.ONGOING->"ongoing";MangaInfo.COMPLETED->"completed";MangaInfo.ON_HIATUS->"hiatus";else->""}
@@ -493,19 +492,19 @@ private fun htmlHead(title: String) = """
 <body>
 """
 
-private fun generateSourceListPage(): String {
-    val sources = sourceManager.getAllSources().sortedBy { it.name }
+private suspend fun SourceManager.generateSourceListPage(): String {
+    val sources = getAllSources().sortedBy { it.name }
     val byLang = sources.groupBy { it.lang }
     return """${htmlHead("Source Browser")}${header()}
 <main class="container">
     <h2 class="section-title">Available Sources (${sources.size})</h2>
-    
+
     <div style="margin-bottom: 30px;">
-        <input type="text" id="sourceSearch" placeholder="🔍 Search sources by name, language, or URL..." 
+        <input type="text" id="sourceSearch" placeholder="🔍 Search sources by name, language, or URL..."
                style="width: 100%; max-width: 500px; padding: 14px 20px; border: 1px solid var(--glass-border); border-radius: 12px; background: rgba(0,0,0,0.2); color: var(--text-primary); font-size: 1rem;"
                oninput="filterSources()">
     </div>
-    
+
     ${if(sources.isEmpty())"""
     <div class="error-box">
         <h3>No Sources Loaded</h3>
@@ -543,7 +542,7 @@ function filterSources() {
     const cards = document.querySelectorAll('.source-card');
     const sections = document.querySelectorAll('.lang-section');
     let totalVisible = 0;
-    
+
     sections.forEach(function(section) {
         let visibleInSection = 0;
         const sectionCards = section.querySelectorAll('.source-card');
@@ -559,7 +558,7 @@ function filterSources() {
         section.querySelector('.lang-count').textContent = visibleInSection;
         totalVisible += visibleInSection;
     });
-    
+
     document.getElementById('noResults').style.display = totalVisible === 0 ? 'block' : 'none';
     document.getElementById('sourceContainer').style.display = totalVisible === 0 ? 'none' : 'block';
 }
@@ -583,34 +582,34 @@ private fun novelCard(sourceId: Long, m: MangaInfo) = """
 </a>
 """
 
-private fun generateExplorePage(sourceId: Long?, page: Int): String {
-    val source = sourceId?.let { sourceManager.getSource(it) } ?: return errorPage("Source Not Found", "The requested source could not be found.")
+private suspend fun SourceManager.generateExplorePage(sourceId: Long?, page: Int): String {
+    val source = sourceId?.let { getSource(it) } ?: return errorPage("Source Not Found", "The requested source could not be found.")
     return try {
         val start = System.currentTimeMillis()
-        val result = runBlocking { source.getMangaList(source.getListings().firstOrNull(), page) }
+        val result = source.getMangaList(source.getListings().firstOrNull(), page)
         val timing = System.currentTimeMillis() - start
         """${htmlHead(source.name)}${header(source.id, source.name)}
 <main class="container">
     <h2 class="section-title">${escHtml(source.name)} - Latest</h2>
     <p style="color: var(--text-muted); margin-bottom: 30px;">Page $page • ${result.mangas.size} novels found</p>
-    
+
     <div class="novel-grid">
         ${result.mangas.joinToString(""){novelCard(source.id,it)}}
     </div>
-    
+
     ${if(result.mangas.isEmpty())"""
     <div class="error-box">
         <h3>No Results</h3>
         <p>No novels found on this page.</p>
     </div>
     """ else ""}
-    
+
     <div class="pagination">
         ${if(page>1)"""<a href="/browse/$sourceId?page=${page-1}">« Previous</a>""" else ""}
         <span class="current">Page $page</span>
         ${if(result.hasNextPage)"""<a href="/browse/$sourceId?page=${page+1}">Next »</a>""" else ""}
     </div>
-    
+
     <div class="timing">⏱️ Loaded in ${timing}ms</div>
 </main>
 ${footer()}
@@ -618,8 +617,8 @@ ${footer()}
     } catch (e: Exception) { errorPage("Error Loading Source", "Failed to load novels: ${escHtml(e.message?:"Unknown error")}\n\n${escHtml(e.stackTraceToString().take(600))}") }
 }
 
-private fun generateSearchPage(sourceId: Long?, query: String, page: Int): String {
-    val source = sourceId?.let { sourceManager.getSource(it) } ?: return errorPage("Source Not Found", "The requested source could not be found.")
+private suspend fun SourceManager.generateSearchPage(sourceId: Long?, query: String, page: Int): String {
+    val source = sourceId?.let { getSource(it) } ?: return errorPage("Source Not Found", "The requested source could not be found.")
     if (query.isBlank()) return """${htmlHead("Search - ${source.name}")}${header(source.id, source.name)}
 <main class="container">
     <h2 class="section-title">Search in ${escHtml(source.name)}</h2>
@@ -632,21 +631,21 @@ private fun generateSearchPage(sourceId: Long?, query: String, page: Int): Strin
 </main>
 ${footer()}
 </body></html>"""
-    
+
     return try {
         val start = System.currentTimeMillis()
         val filters = listOf(Filter.Title().apply { value = query })
-        val result = runBlocking { source.getMangaList(filters, page) }
+        val result = source.getMangaList(filters, page)
         val timing = System.currentTimeMillis() - start
         """${htmlHead("Search: $query - ${source.name}")}${header(source.id, source.name)}
 <main class="container">
     <h2 class="section-title">Search: "${escHtml(query)}"</h2>
     <p style="color: var(--text-muted); margin-bottom: 30px;">${result.mangas.size} result(s) • Page $page</p>
-    
+
     <div class="novel-grid">
         ${result.mangas.joinToString(""){novelCard(source.id,it)}}
     </div>
-    
+
     ${if(result.mangas.isEmpty())"""
     <div class="error-box">
         <h3>No Results</h3>
@@ -654,13 +653,13 @@ ${footer()}
         <a href="/browse/$sourceId" class="btn" style="margin-top: 20px;">Browse All</a>
     </div>
     """ else ""}
-    
+
     <div class="pagination">
         ${if(page>1)"""<a href="/browse/$sourceId/search?q=${java.net.URLEncoder.encode(query,"UTF-8")}&page=${page-1}">« Previous</a>""" else ""}
         <span class="current">Page $page</span>
         ${if(result.hasNextPage)"""<a href="/browse/$sourceId/search?q=${java.net.URLEncoder.encode(query,"UTF-8")}&page=${page+1}">Next »</a>""" else ""}
     </div>
-    
+
     <div class="timing">⏱️ Loaded in ${timing}ms</div>
 </main>
 ${footer()}
@@ -668,17 +667,17 @@ ${footer()}
     } catch (e: Exception) { errorPage("Search Error", "Failed to search: ${escHtml(e.message?:"Unknown error")}") }
 }
 
-private fun generateNovelDetailPage(sourceId: Long?, url: String): String {
-    val source = sourceId?.let { sourceManager.getSource(it) } ?: return errorPage("Source Not Found", "The requested source could not be found.")
+private suspend fun SourceManager.generateNovelDetailPage(sourceId: Long?, url: String): String {
+    val source = sourceId?.let { getSource(it) } ?: return errorPage("Source Not Found", "The requested source could not be found.")
     if (url.isBlank()) return errorPage("Invalid URL", "No novel URL was provided.")
     return try {
         val start1 = System.currentTimeMillis()
-        val manga = runBlocking { source.getMangaDetails(MangaInfo(key = url, title = ""), emptyList()) }
+        val manga = source.getMangaDetails(MangaInfo(key = url, title = ""), emptyList())
         val detailTime = System.currentTimeMillis() - start1
         val start2 = System.currentTimeMillis()
-        val chapters = runBlocking { source.getChapterList(MangaInfo(key = url, title = ""), emptyList()) }
+        val chapters = source.getChapterList(MangaInfo(key = url, title = ""), emptyList())
         val chapterTime = System.currentTimeMillis() - start2
-        
+
         """${htmlHead(manga.title)}${header(source.id, source.name)}
 <main class="container">
     <div class="breadcrumb">
@@ -688,7 +687,7 @@ private fun generateNovelDetailPage(sourceId: Long?, url: String): String {
         <span>›</span>
         <span>${escHtml(manga.title.take(50))}</span>
     </div>
-    
+
     <div class="detail-grid">
         <div class="detail-sidebar">
             <img class="detail-cover" src="${escHtml(manga.cover)}" alt="" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 150%22><rect fill=%22%23302b63%22 width=%22100%22 height=%22150%22/><text x=%2250%22 y=%2280%22 text-anchor=%22middle%22 fill=%22%2364748b%22 font-size=%228%22>No Cover</text></svg>'">
@@ -698,10 +697,10 @@ private fun generateNovelDetailPage(sourceId: Long?, url: String): String {
             </a>
             """ else ""}
         </div>
-        
+
         <div class="detail-info">
             <h1>${escHtml(manga.title)}</h1>
-            
+
             <div class="meta-grid">
                 ${if(manga.author.isNotBlank())"""
                 <div class="meta-item">
@@ -720,13 +719,13 @@ private fun generateNovelDetailPage(sourceId: Long?, url: String): String {
                     <div class="meta-value">${chapters.size}</div>
                 </div>
             </div>
-            
+
             ${if(manga.genres.isNotEmpty())"""
             <div class="genre-tags">
                 ${manga.genres.take(12).joinToString(""){"""<span class="genre-tag">${escHtml(it)}</span>"""}}
             </div>
             """ else ""}
-            
+
             ${if(manga.description.isNotBlank())"""
             <div class="description-box">
                 <h4>📝 Synopsis</h4>
@@ -735,7 +734,7 @@ private fun generateNovelDetailPage(sourceId: Long?, url: String): String {
             """ else ""}
         </div>
     </div>
-    
+
     <div class="chapter-section">
         <h2 class="section-title">Chapters (${chapters.size})</h2>
         ${if(chapters.isEmpty())"""
@@ -754,7 +753,7 @@ private fun generateNovelDetailPage(sourceId: Long?, url: String): String {
         ${if(chapters.size>150)"""<p style="color: var(--text-muted); margin-top: 16px; text-align: center;">Showing first 150 of ${chapters.size} chapters</p>""" else ""}
         """}
     </div>
-    
+
     <div class="timing">⏱️ Details: ${detailTime}ms • Chapters: ${chapterTime}ms</div>
 </main>
 ${footer()}
@@ -762,26 +761,26 @@ ${footer()}
     } catch (e: Exception) { errorPage("Error Loading Novel", "Failed to load novel details: ${escHtml(e.message?:"Unknown error")}\n\n${escHtml(e.stackTraceToString().take(800))}") }
 }
 
-private fun generateChapterContentPage(sourceId: Long?, chapterUrl: String, novelUrl: String): String {
-    val source = sourceId?.let { sourceManager.getSource(it) } ?: return errorPage("Source Not Found", "The requested source could not be found.")
+private suspend fun SourceManager.generateChapterContentPage(sourceId: Long?, chapterUrl: String, novelUrl: String): String {
+    val source = sourceId?.let { getSource(it) } ?: return errorPage("Source Not Found", "The requested source could not be found.")
     if (chapterUrl.isBlank()) return errorPage("Invalid URL", "No chapter URL was provided.")
     return try {
         val start = System.currentTimeMillis()
-        val pages = runBlocking { source.getPageList(ChapterInfo(key = chapterUrl, name = ""), emptyList()) }
+        val pages = source.getPageList(ChapterInfo(key = chapterUrl, name = ""), emptyList())
         val contentTime = System.currentTimeMillis() - start
-        
+
         var chapters: List<ChapterInfo> = emptyList()
-        if (novelUrl.isNotBlank()) { 
-            try { chapters = runBlocking { source.getChapterList(MangaInfo(key = novelUrl, title = ""), emptyList()) } } 
-            catch (e: Exception) {} 
+        if (novelUrl.isNotBlank()) {
+            try { chapters = source.getChapterList(MangaInfo(key = novelUrl, title = ""), emptyList()) }
+            catch (e: Exception) {}
         }
-        
+
         val currentIndex = chapters.indexOfFirst { it.key == chapterUrl }
         val prevChapter = if (currentIndex > 0) chapters.getOrNull(currentIndex - 1) else null
         val nextChapter = if (currentIndex >= 0) chapters.getOrNull(currentIndex + 1) else null
         val currentChapter = chapters.getOrNull(currentIndex)
         val content = pages.mapNotNull { p -> when (p) { is Text -> p.text; else -> null } }
-        
+
         """${htmlHead(currentChapter?.name ?: "Reading")}${header(source.id, source.name)}
 <main class="container reader-container">
     <div class="breadcrumb">
@@ -795,31 +794,31 @@ private fun generateChapterContentPage(sourceId: Long?, chapterUrl: String, nove
         <span>›</span>
         <span>Chapter</span>
     </div>
-    
+
     <article>
         <header class="chapter-header">
             <p class="subtitle">Chapter</p>
             <h1>${escHtml(currentChapter?.name ?: "Reading")}</h1>
         </header>
-        
+
         <nav class="chapter-nav">
             ${prevChapter?.let{"""<a href="/browse/$sourceId/read?url=${java.net.URLEncoder.encode(it.key,"UTF-8")}&novel=${java.net.URLEncoder.encode(novelUrl,"UTF-8")}">« Previous</a>"""}?:"""<span class="disabled">« Previous</span>"""}
             ${if(novelUrl.isNotBlank())"""<a href="/browse/$sourceId/novel?url=${java.net.URLEncoder.encode(novelUrl,"UTF-8")}">📚 Chapters</a>""" else """<span class="disabled">📚 Chapters</span>"""}
             ${nextChapter?.let{"""<a href="/browse/$sourceId/read?url=${java.net.URLEncoder.encode(it.key,"UTF-8")}&novel=${java.net.URLEncoder.encode(novelUrl,"UTF-8")}">Next »</a>"""}?:"""<span class="disabled">Next »</span>"""}
         </nav>
-        
+
         <div class="chapter-content">
-            ${if(content.isEmpty())"""<div class="empty-content">No content found</div>""" 
+            ${if(content.isEmpty())"""<div class="empty-content">No content found</div>"""
               else content.joinToString("\n"){"""<p>${escHtml(it)}</p>"""}}
         </div>
-        
+
         <nav class="chapter-nav">
             ${prevChapter?.let{"""<a href="/browse/$sourceId/read?url=${java.net.URLEncoder.encode(it.key,"UTF-8")}&novel=${java.net.URLEncoder.encode(novelUrl,"UTF-8")}">« Previous</a>"""}?:"""<span class="disabled">« Previous</span>"""}
             ${if(novelUrl.isNotBlank())"""<a href="/browse/$sourceId/novel?url=${java.net.URLEncoder.encode(novelUrl,"UTF-8")}">📚 Chapters</a>""" else """<span class="disabled">📚 Chapters</span>"""}
             ${nextChapter?.let{"""<a href="/browse/$sourceId/read?url=${java.net.URLEncoder.encode(it.key,"UTF-8")}&novel=${java.net.URLEncoder.encode(novelUrl,"UTF-8")}">Next »</a>"""}?:"""<span class="disabled">Next »</span>"""}
         </nav>
     </article>
-    
+
     <div class="timing">⏱️ Content loaded in ${contentTime}ms • ${content.size} paragraphs</div>
 </main>
 ${footer()}

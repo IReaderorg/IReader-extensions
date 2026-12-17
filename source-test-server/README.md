@@ -1,186 +1,52 @@
-# IReader Source Test Server
+# IReader source test server
 
-A local Ktor server for testing IReader extension sources in your browser.
+Use JDK 21 and the Android SDK from the extensions build. Run from the repository root.
+The server loads trusted local debug APKs, including their executable extension code.
+The JVM converter is included. No external dex2jar installation is required.
 
-## Quick Start
-
-```bash
-# 1. Compile sources first
-./gradlew assembleDebug
-
-# 2. Run the test server
-./gradlew :source-test-server:run
+```sh
+./gradlew testServer
 ```
 
-Then open http://localhost:8080
+Use `gradlew.bat` on Windows. Open [the tester](http://127.0.0.1:8080/) or
+[the visual browser](http://127.0.0.1:8080/browse). Set `IREADER_TEST_PORT` to use a
+different port. The server binds to loopback, rejects cross-site requests and
+uses separate in-memory preferences for each target.
 
-## Dynamic Source Loading with dex2jar
+## Building and reloading
 
-For automatic loading of ALL compiled sources without manual configuration, install **dex2jar**:
+Gradle writes the list of registered targets to the server resources. Restart the
+server after adding a module or changing its registration. With `-PsourceModules`
+only the selected modules appear. Loading, testing and building are separate
+operations. A build runs the selected debug flavor without installing anything.
+The optional watcher submits Kotlin edits to the same queue. A change in a shared
+`main` directory affects all flavors of that module.
 
-### Windows
-1. Download from https://github.com/pxb1988/dex2jar/releases
-2. Extract to `C:\tools\dex2jar` (or any location)
-3. Add to PATH: `C:\tools\dex2jar`
+- `GET /api/targets` lists registered targets, build availability and load errors.
+- `GET /api/sources` lists loaded extensions. Treat source IDs as strings.
+- `POST /api/build/NovelDex?lang=en` returns a queued job. Prefer the exact
+  `?target=en%2Fnoveldex%2Fen` key when names overlap.
+- `GET /api/builds` and `GET /api/builds/{id}` report queued, building, reloading,
+  succeeded, failed or cancelled states. `POST /api/builds/{id}/cancel` cancels a job.
+- `POST /api/reload` discovers new builds. `POST /api/reload-all` refreshes all.
+  `POST /api/reload/{name}?lang=en` refreshes one. Failed loads preserve the last working instance.
+- `GET /api/watch/status`, `POST /api/watch/start` and `POST /api/watch/stop` control the watcher.
+- `GET /api/logs?limit=100` and `POST /api/logs/clear` read or clear the log buffer.
 
-### macOS/Linux
-```bash
-# Using Homebrew (macOS)
-brew install dex2jar
+Use `GET /api/sources/{id}/search?q=...&page=1` or omit the query to browse.
+The `details`, `chapters` and `content` endpoints accept an encoded `url` key.
+The `test` endpoint performs live requests. Use it locally on a selected source.
+WebView verification needs the [Android checker](../AGENTS.md#optional-android-check).
 
-# Or download and extract manually
-wget https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip
-unzip dex-tools-v2.4.zip
-export PATH=$PATH:$(pwd)/dex-tools-v2.4
+## Offline verification
+
+```sh
+./gradlew :source-test-server:test :source-test-server:installDist
+source-test-server/build/install/source-test-server/bin/source-test-server --check-catalog /path/to/repo
 ```
 
-### How it works
-1. Sources are compiled to APK files (Android format)
-2. dex2jar converts APK → JAR (JVM format)
-3. Test server loads JARs dynamically at runtime
-
-With dex2jar installed, the test server will automatically discover and load ALL compiled sources!
-
-## Manual Source Loading (Alternative)
-
-If you don't want to use dex2jar, you can add sources as dependencies:
-
-Edit `source-test-server/build.gradle.kts`:
-
-```kotlin
-dependencies {
-    // Add sources you want to test
-    implementation(project(":sources:en:freewebnovel:main"))
-    implementation(project(":sources:en:novelfull:main"))
-    implementation(project(":sources:tu:epiknovel:main"))
-}
-```
-
-## Features
-
-- **Search & Browse** - Test source search and listing functionality
-- **Novel Details** - View parsed novel information  
-- **Chapter Lists** - Test chapter fetching
-- **Content Reading** - View parsed chapter content
-- **Test Suite** - Run automated tests on sources
-- **JSON View** - See raw API responses with timing
-- **Hot Reload** - Auto-rebuild when .kt files change (no restart needed)
-- **Available Sources** - See all compiled sources (even if not loaded)
-
-## Hot Reload (Auto-Rebuild)
-
-When you modify a source `.kt` file, the server can automatically rebuild and reload it.
-
-### Usage
-
-1. Start the server: `./gradlew :source-test-server:run`
-2. Click "Start Hot-Reload" in the sidebar, or:
-   ```bash
-   curl -X POST http://localhost:8080/api/watch/start
-   ```
-3. Edit any source file in `sources/`
-4. The server detects the change, runs Gradle build, and reloads the source automatically
-
-### API Endpoints for Watch
-
-| Endpoint | Description |
-|----------|-------------|
-| `POST /api/watch/start` | Start watching for file changes |
-| `POST /api/watch/stop` | Stop watching |
-| `GET /api/watch/status` | Check if watching is active |
-
-### How it works
-
-1. File watcher monitors `sources/` directory for `.kt` file changes
-2. When a change is detected, identifies the source (e.g., `en/novelfull`)
-3. Runs `./gradlew :extensions:individual:en:novelfull:assembleEnDebug`
-4. After build completes, reloads the source via dex2jar
-5. Source is immediately available for testing
-
-## API Endpoints
-
-| Endpoint | Description |
-|----------|-------------|
-| `GET /api/sources` | List all loaded sources |
-| `GET /api/available-sources` | List all compiled sources |
-| `GET /api/dex2jar-status` | Check if dex2jar is available |
-| `POST /api/reload` | Reload sources dynamically |
-| `GET /api/sources/{id}/search?q=query&page=1` | Search novels |
-| `GET /api/sources/{id}/details?url=...` | Get novel details |
-| `GET /api/sources/{id}/chapters?url=...` | Get chapter list |
-| `GET /api/sources/{id}/chapters?url=...&html=...` | Get chapters with pre-rendered HTML (from WebView) |
-| `GET /api/sources/{id}/content?url=...` | Get chapter content |
-| `GET /api/sources/{id}/content?url=...&html=...` | Get content with pre-rendered HTML (from WebView) |
-| `GET /api/sources/{id}/test` | Run test suite |
-
-## WebView Support
-
-Some sources (like Novelshub) require JavaScript rendering for chapter lists or content. The app's WebView renders the page and passes the HTML to the source via:
-- `Command.Chapter.Fetch(html = renderedHtml)` for chapter lists
-- `Command.Content.Fetch(html = renderedHtml)` for content
-
-The test server supports this by:
-1. Using the headless browser to render JavaScript
-2. Passing the rendered HTML to the source
-
-### Headless Browser
-
-The test server includes a headless Chrome browser that implements the `BrowserEngineInterface` from the source-api. This allows sources to use `deps.httpClients.browser.fetch()` to render JavaScript content.
-
-**How it works:**
-1. Test server initializes headless Chrome on startup
-2. Sources can call `deps.httpClients.browser.fetch(url, selector)` to get rendered HTML
-3. The rendered HTML is returned as a `BrowserResult`
-
-**Requirements:**
-- Chrome or Chromium installed on the system
-- ChromeDriver is auto-downloaded
-
-**API Endpoint:**
-```bash
-# Render a URL with JavaScript
-curl -X POST "http://localhost:8080/api/browser/render?url=https://example.com&selector=.content&timeout=30"
-```
-
-**Using in sources:**
-```kotlin
-// In your source's getPageList or getChapterList:
-val result = deps.httpClients.browser.fetch(
-    url = chapterUrl,
-    selector = ".chapter-content",
-    timeout = 30000
-)
-if (result.isSuccess) {
-    val doc = Ksoup.parse(result.responseBody)
-    // Parse content from rendered HTML
-}
-```
-
-## Project Structure
-
-```
-source-test-server/
-├── build.gradle.kts      # Server dependencies
-└── src/main/kotlin/ireader/testserver/
-    ├── Main.kt           # Server entry point
-    ├── Routes.kt         # API routes
-    ├── Models.kt         # Data models
-    ├── SourceManager.kt  # Source management & HTTP client
-    ├── SourceScanner.kt  # Scans for available sources
-    ├── SourceLoader.kt   # Loads sources from classpath
-    ├── SourceWatcher.kt  # File watcher for hot-reload
-    ├── Dex2JarLoader.kt  # Loads sources via dex2jar
-    └── UI.kt             # Web UI
-```
-
-## Troubleshooting
-
-### No sources found
-1. Make sure you've compiled sources: `./gradlew assembleDebug`
-2. Check if dex2jar is installed: `d2j-dex2jar --help`
-3. Or add sources manually as dependencies
-
-### dex2jar not found
-- Ensure dex2jar is in your PATH
-- Or set `DEX2JAR_HOME` environment variable
-- Or place dex2jar in `tools/dex2jar/` directory
+Use the launcher ending in `.bat` on Windows. Supply a trusted directory containing
+`index.min.json`, `apk/` and optionally `jar/`. The checker validates the API major,
+package, metadata, versions, IDs, language and the public Dependencies constructor.
+It loads APKs with the desktop conversion settings and also checks each available JAR.
+It does not contact source websites or install anything on a device.
