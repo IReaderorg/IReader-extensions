@@ -18,8 +18,18 @@ def modules(root=SOURCES):
                   for p in root.glob("*/*/build.gradle.kts") if p.is_file())
 
 
-def has_tests(key):
-    return any((SOURCES / key / "src").glob("test*/**/*.kt"))
+def has_tests(key, flavor=None):
+    module = SOURCES / key
+    src = module / "src"
+    dirs = [src / "test", src / ("test" + flavor)] if flavor else src.glob("test*")
+    if any(file for directory in dirs for file in directory.rglob("*.kt")):
+        return True
+    script = module / "build.gradle.kts"
+    if script.is_file() and re.search(r"\buseChapterReader\s*=\s*true\b", script.read_text(encoding="utf-8")):
+        return True
+    # KSP generates offline tests at compile time. Detect them on a clean checkout too.
+    return any(re.search(r"(?m)^\s*@(?:tachiyomix\.annotations\.)?GenerateTests\b", file.read_text(encoding="utf-8-sig"))
+               for file in module.glob("*/src/**/*.kt") if file.relative_to(module).parts[0] != "build")
 
 
 SHARED_DIRS = ("buildSrc/", "extensions/", "common/", "multisrc/", "compiler/",
@@ -68,19 +78,26 @@ def project(key):
     return f":extensions:individual:{family}:{name}"
 
 
-def report(key, flavor=None, live=False):
+def test_counts(key, flavor=None):
+    """Read only the requested debug variant when one was selected."""
     results = SOURCES / key / "build/test-results"
     pattern = f"test{flavor or '*'}DebugUnitTest/TEST-*.xml"
     cases = [case for file in results.glob(pattern)
              for case in ElementTree.parse(file).iter("testcase")]
     skipped = sum(case.find("skipped") is not None for case in cases)
     failed = sum(case.find("failure") is not None or case.find("error") is not None for case in cases)
-    print(f"{key}: {len(cases) - skipped - failed} passed, {failed} failed, {skipped} skipped")
-    if live and not any(case.get("classname") == "ireader.test.SourceSmokeTest"
-                        and case.find("skipped") is None for case in cases):
+    live = sum(case.get("classname") == "ireader.test.SourceSmokeTest" and case.find("skipped") is None
+               for case in cases)
+    return {"passed": len(cases) - skipped - failed, "failed": failed, "skipped": skipped, "live": live}
+
+
+def report(key, flavor=None, live=False):
+    counts = test_counts(key, flavor)
+    print(f"{key}: {counts['passed']} passed, {counts['failed']} failed, {counts['skipped']} skipped")
+    if live and not counts["live"]:
         print(f"{key}: live test did not run", file=sys.stderr)
         return False
-    return bool(cases) and failed == 0 and skipped < len(cases)
+    return counts["failed"] == 0 and counts["passed"] > 0
 
 
 def main():
@@ -139,16 +156,16 @@ def main():
     flavor = args.flavor[:1].upper() + args.flavor[1:] if args.flavor else ""
     wrapper = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
     command = [str(wrapper), "--console=plain", "--no-configuration-cache", "--continue", "--max-workers=4",
+               "-PgeneratedIntegrationTests=false", f"-PsourceSmoke={str(args.live).lower()}",
                "-PsourceModules=" + ",".join(keys)]
     env = os.environ.copy()
     if args.live:
-        command.append("-PsourceSmoke=true")
         if args.query:
             env["ORG_GRADLE_PROJECT_sourceQuery"] = args.query
     tested = []
     for key in keys:
         prefix = project(key)
-        if has_tests(key) or args.live:
+        if has_tests(key, flavor) or args.live:
             tested.append(key)
             command.append(prefix + (f":test{flavor}DebugUnitTest" if flavor else ":checkSource"))
         else:

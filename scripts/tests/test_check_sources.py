@@ -23,6 +23,18 @@ class SourceSelectionTest(unittest.TestCase):
         (self.root / "en/no-build").mkdir()
         self.keys = checks.modules(self.root)
 
+    def test_generated_and_shared_chapter_tests_are_found_without_build_outputs(self):
+        folder = self.root / "en/one/main/src"
+        folder.mkdir(parents=True)
+        source = folder / "Source.kt"
+        with patch.object(checks, "SOURCES", self.root):
+            source.write_text("// @GenerateTests()\n")
+            self.assertFalse(checks.has_tests("en/one"))
+            source.write_text("  @GenerateTests(\n    unitTests = true\n)\n")
+            self.assertTrue(checks.has_tests("en/one"))
+            (self.root / "ar/two/build.gradle.kts").write_text("useChapterReader = true")
+            self.assertTrue(checks.has_tests("ar/two"))
+
     def test_matrix_counts_top_level_builds_once(self):
         self.assertEqual(["ar/two", "en/one", "multisrc/family"], self.keys)
         with patch.object(checks, "modules", return_value=self.keys), \
@@ -71,6 +83,8 @@ class SourceSelectionTest(unittest.TestCase):
         (flavor / "SiteTest.kt").touch()
         with patch.object(checks, "SOURCES", self.root):
             self.assertTrue(checks.has_tests("multisrc/family"))
+            self.assertTrue(checks.has_tests("multisrc/family", "Site-en"))
+            self.assertFalse(checks.has_tests("multisrc/family", "Other-en"))
             self.assertFalse(checks.has_tests("en/one"))
         known = ["en/novelbuddy", "en/novelfullme"]
         self.assertEqual(known, checks.affected(["sources/en/novelbuddy/main/shared.kt"], known))

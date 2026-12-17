@@ -17,6 +17,10 @@ plugins {
 
 val extensionList = project.registeredExtensions
 val liveCheck = providers.gradleProperty("sourceSmoke").orNull == "true"
+val chapterTests = extensionList.any { it.useChapterReader }
+val sharedTests = file("src/test").isDirectory || chapterTests
+val testFlavors = extensionList.map { it.flavor.replaceFirstChar { c -> c.uppercase() } }
+    .filter { file("src/test$it").isDirectory }
 
 android {
     // Each product flavor declares its own application ID.
@@ -49,9 +53,16 @@ android {
         // Tests already see their own variant's compiled KSP classes. Including
         // raw KSP directories here would redeclare IDs across flavors/build types.
         named("test") {
-            kotlin.directories.add("$rootDir/extensions/test")
-            if (extensionList.any { it.useChapterReader }) kotlin.directories.add("$rootDir/extensions/chapter/test")
+            // The fixtures are helpers. Adding them to empty variants makes Gradle 9
+            // report a test discovery failure when no tests were written.
+            if (sharedTests || liveCheck) kotlin.directories.add("$rootDir/extensions/test")
+            if (chapterTests) kotlin.directories.add("$rootDir/extensions/chapter/test")
             if (liveCheck) kotlin.directories.add("$rootDir/extensions/live")
+        }
+        if (!sharedTests && !liveCheck) {
+            testFlavors.forEach { flavor ->
+                maybeCreate("test$flavor").kotlin.directories.add("$rootDir/extensions/test")
+            }
         }
     }
     flavorDimensions.add("default")
@@ -139,16 +150,13 @@ extensionList.forEach { extension ->
 
 // The same aggregate works for language flavors and multi-source families.
 // Never make a network request during an ordinary build or pull request.
-val sharedTests = file("src/test").isDirectory
-val testFlavors = file("src").listFiles().orEmpty()
-    .filter { it.isDirectory && it.name.startsWith("test") }
-    .map { "${it.name}DebugUnitTest" }
-    .toSet()
+// Include annotation-only modules and keep per-flavor suites scoped.
+val scopedTests = testFlavors.map { "test${it}DebugUnitTest" }.toSet()
 tasks.register("checkSource") {
     group = "verification"
     description = "Run this source's debug unit tests for all flavors"
     dependsOn(tasks.withType<Test>().matching {
-        it.name.endsWith("DebugUnitTest") && (sharedTests || liveCheck || it.name in testFlavors)
+        it.name.endsWith("DebugUnitTest") && (sharedTests || liveCheck || scopedTests.isEmpty() || it.name in scopedTests)
     })
 }
 if (liveCheck) {
