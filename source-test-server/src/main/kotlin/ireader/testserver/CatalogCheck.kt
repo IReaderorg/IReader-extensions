@@ -1,5 +1,6 @@
 package ireader.testserver
 
+import com.googlecode.d2j.reader.MultiDexFileReader
 import com.fleeksoft.ksoup.Ksoup
 import com.fleeksoft.ksoup.parser.Parser
 import kotlinx.serialization.json.*
@@ -48,6 +49,11 @@ fun checkCatalog(directory: File) {
                 val info = manager.getSourceInfo(it.source)
                 check(info.id == field("id")) { "Runtime ID ${info.id} differs from catalog ${field("id")}" }
                 check(info.lang == field("lang")) { "Runtime language ${info.lang} differs from catalog ${field("lang")}" }
+            }
+            // IReader's APK-only desktop fallback uses the InputStream overload.
+            // Exercise it as well as the server's exact-length byte array conversion.
+            verify("desktop stream") {
+                apk.inputStream().use { MultiDexFileReader.open(it) }
             }
             verify("dex") { inspect(loader.load(apk, deps)) }
             if (jar.isFile) {

@@ -1,7 +1,7 @@
 listOf("ar").map { lang ->
     Extension(
         name = "NovelParadise",
-        versionCode = 10,
+        versionCode = 11,
         useChapterReader = true,
         libVersion = "2",
         lang = lang,

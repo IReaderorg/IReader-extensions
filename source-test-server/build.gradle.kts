@@ -9,20 +9,18 @@ application {
 }
 
 dependencies {
-    testImplementation(kotlin("test-junit"))
-    testImplementation("io.ktor:ktor-server-test-host:3.0.3")
+    testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.ktor.server.testHost)
 
-    // Ktor Server
-    implementation("io.ktor:ktor-server-core:3.0.3")
-    implementation("io.ktor:ktor-server-netty:3.0.3")
-    implementation("io.ktor:ktor-server-content-negotiation:3.0.3")
-    implementation("io.ktor:ktor-serialization-kotlinx-json:3.0.3")
-    implementation("io.ktor:ktor-server-html-builder:3.0.3")
-    implementation("io.ktor:ktor-server-status-pages:3.0.3")
+    implementation(libs.ktor.server.core)
+    implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.server.contentNegotiation)
+    implementation(libs.ktor.server.statusPages)
 
     // Ktor Client (for sources)
     implementation(libs.ktor.core)
     implementation(libs.ktor.okhttp)
+    implementation(libs.okhttp)
     implementation(libs.ktor.contentNegotiation)
     implementation(libs.ktor.serialization)
 
@@ -33,11 +31,11 @@ dependencies {
     implementation(libs.serialization.json)
 
     // Coroutines
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    implementation(libs.kotlinx.coroutines.core)
 
     // Logging
-    implementation("ch.qos.logback:logback-classic:1.5.18")
-    implementation("co.touchlab:kermit:2.0.8")  // For source log capture
+    implementation(libs.logback)
+    implementation(libs.kermit)  // For source log capture
 
     // IReader core (for source interfaces)
     implementation(libs.ireader.core) {
@@ -50,7 +48,7 @@ dependencies {
 
     implementation(libs.dex2jar.translator)
     implementation(libs.dex2jar.tools)
-    implementation("net.dongliu:apk-parser:2.6.10")
+    implementation(libs.apk.parser)
 }
 
 // Use the actual registrations, including aliases and multi-source flavors.

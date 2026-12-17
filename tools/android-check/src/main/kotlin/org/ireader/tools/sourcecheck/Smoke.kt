@@ -50,14 +50,31 @@ class Smoke : Instrumentation() {
         var web: WebViewManger? = null
         try {
             val sample = JSONObject(context.assets.open("sample.json").bufferedReader().use { it.readText() })
-            if (sample.getBoolean("browser")) {
+            if (sample.optBoolean("browser")) {
                 runOnMainSync { web = WebViewManger(targetContext).also { it.init() } }
             }
             HttpClient(OkHttp) { install(HttpTimeout) { requestTimeoutMillis = 60000 } }.use { client ->
-                val source = loadSource(client, web)
-                result.putString("source", source.name)
-                runBlocking {
-                    withTimeout(180000) { readChapter(source, client, sample, result) }
+                val catalog = sample.optJSONArray("catalog")
+                if (catalog != null) {
+                    check(catalog.length() > 0)
+                    for (index in 0 until catalog.length()) {
+                        val entry = catalog.getJSONObject(index)
+                        result.putString("checking", entry.getString("apk"))
+                        val source = loadSource(client, null, "catalog/" + entry.getString("apk"))
+                        check(source.id.toString() == entry.getString("id"))
+                        check(source.lang == entry.getString("lang"))
+                        source.getFilters()
+                        source.getListings()
+                        source.getCommands()
+                    }
+                    result.remove("checking")
+                    result.putInt("loaded", catalog.length())
+                } else {
+                    val source = loadSource(client, web)
+                    result.putString("source", source.name)
+                    runBlocking {
+                        withTimeout(180000) { readChapter(source, client, sample, result) }
+                    }
                 }
             }
             result.putString("result", "PASS")
@@ -73,8 +90,8 @@ class Smoke : Instrumentation() {
         }
     }
 
-    private fun loadSource(client: HttpClient, web: WebViewManger?): CatalogSource {
-        val dex = ZipInputStream(context.assets.open("extension.apk")).use { zip ->
+    private fun loadSource(client: HttpClient, web: WebViewManger?, asset: String = "extension.apk"): CatalogSource {
+        val dex = ZipInputStream(context.assets.open(asset)).use { zip ->
             while (requireNotNull(zip.nextEntry).name != "classes.dex") zip.closeEntry()
             zip.readBytes()
         }

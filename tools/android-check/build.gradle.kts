@@ -33,7 +33,8 @@ configurations.all { exclude(group = "io.github.ireaderorg", module = "ksoup") }
 dependencies {
     "implementation"(libs.bundles.kmp.common)
     "implementation"(libs.ktor.okhttp)
+    "implementation"(libs.okhttp)
     "implementation"(libs.ktor.contentNegotiation)
     "implementation"(libs.ktor.serialization)
-    "implementation"("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    "implementation"(libs.kotlinx.coroutines.android)
 }

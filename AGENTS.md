@@ -112,3 +112,31 @@ For the shared reader, a capture should report `captured=true` and
 python tools/android-check/run.py en/wtrlab --serial SERIAL --browser --chapter-path "/en/novel/125712/beast-taming-loach-im-deducing-an-ancient-dragon/chapter-11?service=web"
 python tools/android-check/run.py en/wtrlab --serial SERIAL --chapter-path "/en/novel/125712/beast-taming-loach-im-deducing-an-ancient-dragon/chapter-11?service=web" --capture-selector "#chapter-11 .chapter-body[data-chapter-id] .wtr-line[data-line]"
 ```
+
+Generated unit tests run with the matching variant's unit test task. KSP also
+supports generated integration suites that visit real sites. Only opt in with
+`-PgeneratedIntegrationTests=true` when running a selected variant locally.
+Keep that flag out of CI, the fixture suite and the single-chapter smoke check.
+
+## Verify the application loaders
+
+Keep the extension API major at 2. The Android and desktop loaders require the
+`ireader` feature, `source.class` metadata and an entry point with a public
+`Dependencies` constructor. Preserve the package name and numeric source ID. Use
+an incremented version code when publishing an extension update.
+
+For build changes run `./gradlew assembleRelease repo :source-test-server:installDist`.
+The repository includes one JVM JAR per APK from the corresponding Kotlin compilation.
+To simulate the publisher's disabled-source filter, use a fresh staging path.
+Run these checks locally against trusted builds only. They instantiate extension code.
+
+```sh
+python -B scripts/assemble_catalog.py build/repo build/staged-catalog
+source-test-server/build/install/source-test-server/bin/source-test-server --check-catalog build/staged-catalog
+python -B tools/android-check/check_catalog.py build/staged-catalog --serial emulator-5554
+```
+
+Use the `.bat` launchers on Windows. For a smaller build, omit the staging step and
+pass `build/repo` directly. The Android check needs a selected device, loads the APKs
+in an isolated checker and uninstalls it on completion. The checks read metadata
+and construct the sources without browsing individual sites. They stay out of CI.

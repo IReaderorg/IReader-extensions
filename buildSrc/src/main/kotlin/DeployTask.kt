@@ -46,7 +46,7 @@ init {
             destApk.createNewFile()
         }
         apkFile.copyRecursively(destApk,overwrite = true)
-        RepoTask.dex2jar(destApk,destJar,nameDir)
+        RepoTask.dex2jar(destApk, destJar)
     }
 }
 enum class OperatingSystem {

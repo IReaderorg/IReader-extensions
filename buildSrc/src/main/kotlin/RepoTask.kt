@@ -1,6 +1,3 @@
-import com.android.build.gradle.BaseExtension
-import com.android.build.gradle.internal.services.DslServices
-import com.android.sdklib.BuildToolInfo
 import com.googlecode.d2j.dex.Dex2jar
 import com.googlecode.d2j.reader.MultiDexFileReader
 import com.googlecode.dex2jar.tools.BaksmaliBaseDexExceptionHandler
@@ -13,18 +10,14 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
-import org.gradle.api.file.DuplicatesStrategy
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.Internal
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
 import org.gradle.api.tasks.TaskAction
-import org.objectweb.asm.ClassReader
-import org.objectweb.asm.ClassVisitor
-import org.objectweb.asm.ClassWriter
-import org.objectweb.asm.MethodVisitor
-import org.objectweb.asm.Opcodes
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.file.FileSystems
-import java.nio.file.Files
-import java.nio.file.StandardOpenOption
 import java.util.zip.ZipFile
 
 /*
@@ -36,9 +29,7 @@ import java.util.zip.ZipFile
  */
 
 @OptIn(ExperimentalSerializationApi::class)
-open class RepoTask : DefaultTask() {
-
-    private val aapt2 by lazy { getAapt2Path() }
+abstract class RepoTask : DefaultTask() {
 
     private val prettyJson by lazy {
         Json {
@@ -47,48 +38,43 @@ open class RepoTask : DefaultTask() {
         }
     }
 
-    init {
-        val repoTask = this
-        project.gradle.projectsEvaluated {
-            project.subprojects.forEach {
-                it.tasks.findByName("assembleDebug")?.let { repoTask.mustRunAfter(it) }
-                it.tasks.findByName("assembleRelease")?.let { repoTask.mustRunAfter(it) }
-            }
-        }
-    }
+    @get:Inject abstract val execOperations: ExecOperations
+    @get:Internal abstract val aapt2Executable: RegularFileProperty
+    @get:Internal abstract val apkFiles: ConfigurableFileCollection
+    @get:Internal abstract val jarFiles: ConfigurableFileCollection
+    @get:Internal val sourceRoot: File = project.rootDir
+    @get:Internal val output: File = project.layout.buildDirectory.dir("repo").get().asFile
 
+    // No up-to-date shortcut. Icons and the separately produced JS bundle may also change.
     @TaskAction
     fun generate() {
-        // Captured here rather than read from `project` below: Task.project is not
-        // allowed at execution time under the configuration cache, and RepoTask
-        // touches it in many helpers. Reading it once in the action is still a
-        // configuration-cache problem, but a single one instead of 700, and keeps
-        // the task usable until the properties are properly captured at
-        // configuration time.
-        val project = project
-        val repoDir = File(project.buildDir, "repo")
-        val apkDir = File(repoDir, "apk")
-        val iconDir = File(repoDir, "icon")
-        val jsDir = File(repoDir, "js")
+        val repoDir = output
+        val apkDir = repoDir.resolve("apk")
+        val iconDir = repoDir.resolve("icon")
+        val jsDir = repoDir.resolve("js")
 
+        val apks = apkFiles.files
+        val jars = jarFiles.files
+        check(apks.isNotEmpty()) { "No extension variants registered" }
+        check(apks.map { it.nameWithoutExtension }.toSet() == jars.map { it.nameWithoutExtension }.toSet()) {
+            "Every extension APK needs a matching JVM JAR"
+        }
         repoDir.deleteRecursively()
-        repoDir.mkdirs()
-
-        extractApks(apkDir)
-        generateJars(apkDir, repoDir)
-
-        // Generate JS bundles for iOS
+        copyArtifacts(apks, apkDir)
+        copyArtifacts(jars, repoDir.resolve("jar"))
         val jsSources = generateJsBundles(jsDir)
-
-        val rawBadgings = parseBadgings(apkDir) ?: return
-        val badgings = ensureValidState(rawBadgings)
+        val badgings = ensureValidState(apkDir.listFiles().orEmpty().map(::parseBadging))
         extractIcons(apkDir, iconDir, badgings)
-
-        // Generate repo index with JS info
         generateRepo(repoDir, badgings, jsSources)
-
-        // Create .gitignore
         createGitignore(repoDir)
+    }
+
+    private fun copyArtifacts(files: Set<File>, destination: File) {
+        destination.mkdirs()
+        files.forEach { file ->
+            check(file.isFile) { "Missing artifact $file" }
+            file.copyTo(destination.resolve(file.name))
+        }
     }
 
     private fun createGitignore(repoDir: File) {
@@ -110,8 +96,8 @@ open class RepoTask : DefaultTask() {
         val jsSources = mutableListOf<JsSourceInfo>()
 
         // Copy webpack bundled JS from js-sources module (self-contained, includes all deps)
-        val webpackDir = File(project.rootDir, "js-sources/build/kotlin-webpack/js/productionExecutable")
-        val jsSourcesDistDir = File(project.rootDir, "js-sources/build/js-dist")
+        val webpackDir = File(sourceRoot, "js-sources/build/kotlin-webpack/js/productionExecutable")
+        val jsSourcesDistDir = File(sourceRoot, "js-sources/build/js-dist")
 
         if (webpackDir.exists()) {
             print("Copying JS sources from js-sources module (webpack bundle)...\n")
@@ -166,21 +152,12 @@ open class RepoTask : DefaultTask() {
         return jsSources
     }
 
-    private fun parseBadgings(apkDir: File): List<Badging>? {
-        print("Parsing Badging for ${apkDir.name}...\n")
-        return apkDir.listFiles()
-            ?.filter {
-                it.extension == "apk"
-            }
-            ?.map { apk -> parseBadging(apk) }
-    }
-
     private fun parseBadging(apkFile: File): Badging {
 
         val lines = ByteArrayOutputStream().use { outStream ->
-            project.exec {
+            execOperations.exec {
                 commandLine(
-                    aapt2,
+                    aapt2Executable.get().asFile,
                     "dump",
                     "badging",
                     "--include-meta-data",
@@ -191,9 +168,9 @@ open class RepoTask : DefaultTask() {
             outStream.toString().lines()
         }
         val appResources = ByteArrayOutputStream().use { outStream ->
-            project.exec {
+            execOperations.exec {
                 commandLine(
-                    aapt2,
+                    aapt2Executable.get().asFile,
                     "dump",
                     "resources",
                     apkFile.absolutePath
@@ -251,47 +228,20 @@ open class RepoTask : DefaultTask() {
     }
 
     private fun ensureValidState(badgings: List<Badging>): List<Badging> {
-        val samePkgs = badgings.groupBy { it.pkg }
-            .filter { it.value.size > 1 }
-
-        if (samePkgs.isNotEmpty()) {
-            print("WARNING: Duplicate package names found. Keeping latest version only:\n")
-            samePkgs.forEach { (pkg, dupes) ->
-                print("  - $pkg: ${dupes.map { it.apk }.joinToString(", ")}\n")
-            }
+        // A few disabled migrations still have both individual and family registrations.
+        // Keep the newest build for a package. Publication validates uniqueness across chunks
+        // after applying the disabled-source list.
+        val selected = badgings.groupBy { it.pkg }.map { (pkg, versions) ->
+            val latest = versions.maxOf { it.code }
+            versions.singleOrNull { it.code == latest }
+                ?: error("Ambiguous versions of $pkg at code $latest")
         }
-
-        val sameIds = badgings.groupBy { it.id }
-            .filter { it.value.size > 1 }
-
-        if (sameIds.isNotEmpty()) {
-            print("WARNING: Duplicate source IDs found. Keeping latest version only:\n")
-            sameIds.forEach { (id, dupes) ->
-                print("  - $id: ${dupes.map { it.apk }.joinToString(", ")}\n")
-            }
+        val ids = selected.groupBy { it.id }.filterValues { it.size > 1 }
+        check(ids.isEmpty()) { "Duplicate source IDs: ${ids.keys}" }
+        selected.forEach {
+            check(it.version.substringBefore('.') == "2") { "Unsupported API version in ${it.apk}" }
         }
-
-        // Return deduplicated list - keep the one with highest version code
-        return badgings.groupBy { it.pkg }
-            .map { (_, versions) -> versions.maxByOrNull { it.code } ?: versions.first() }
-    }
-
-    private fun extractApks(destDir: File) {
-        project.copy {
-            from(project.subprojects.map { it.buildDir })
-            include("**/*.apk")
-            into(destDir)
-            eachFile { path = name }
-            includeEmptyDirs = false
-            duplicatesStrategy = DuplicatesStrategy.INCLUDE
-        }
-
-        if (destDir.listFiles().orEmpty().isEmpty()) {
-            throw GradleException(
-                "The repo directory doesn't have any apk. Rerun this task after " +
-                    "executing the :assembleDebug or :assembleRelease tasks"
-            )
-        }
+        return selected
     }
 
     private fun extractIcons(apkDir: File, destDir: File, badgings: List<RepoTask.Badging>) {
@@ -308,7 +258,7 @@ open class RepoTask : DefaultTask() {
             if (!badging.assetsDir.isNullOrBlank()) {
                 // Use assetsDir if specified (for multisrc)
                 print("Trying assets from ${badging.assetsDir}...\n")
-                val assetsPath = File("${project.rootDir}/sources/${badging.assetsDir}")
+                val assetsPath = File("${sourceRoot}/sources/${badging.assetsDir}")
                 val assetIcon = assetsPath.walkTopDown().find { it.extension == "png" }
                 if (assetIcon != null && assetIcon.exists()) {
                     assetIcon.copyTo(destFile, overwrite = true)
@@ -319,7 +269,7 @@ open class RepoTask : DefaultTask() {
 
             if (!iconFound) {
                 // Try source's assets folder
-                val sourceAssetsPath = File("${project.rootDir}/sources/${badging.lang}/${packageName}/${badging.sourceDir}/assets")
+                val sourceAssetsPath = File("${sourceRoot}/sources/${badging.lang}/${packageName}/${badging.sourceDir}/assets")
                 val sourceIcon = sourceAssetsPath.listFiles()?.find { it.extension == "png" }
                 if (sourceIcon != null && sourceIcon.exists()) {
                     sourceIcon.copyTo(destFile, overwrite = true)
@@ -401,93 +351,6 @@ open class RepoTask : DefaultTask() {
         print("Generated repo index with ${sortedBadgings.size} extensions and ${jsSources.size} JS sources\n")
     }
 
-    fun generateJars(apkDir: File, repoDir: File) {
-        val jarDir = File(repoDir, "jar/")
-        jarDir.mkdirs()
-        apkDir.listFiles()
-            ?.forEach { apk ->
-                print("Generating Jar for ${apk.name}...\n")
-                // Validate APK is a valid zip file before processing
-                if (!isValidZipFile(apk)) {
-                    print("WARNING: Skipping corrupted APK: ${apk.name}\n")
-                    return@forEach
-                }
-                val jarFile = File(jarDir, apk.name.replace(".apk", ".jar"))
-
-                // Try to find pre-compiled JVM classes first (from Kotlin compilation)
-                // These are in build/tmp/kotlin-classes/{flavor}Release/
-                val flavorName = extractFlavorFromApkName(apk.name)
-                val classesDir = File(project.buildDir, "tmp/kotlin-classes/${flavorName}Release")
-
-                if (classesDir.exists() && classesDir.isDirectory) {
-                    print("  Using pre-compiled JVM classes from: ${classesDir.path}\n")
-                    createJarFromClasses(classesDir, jarFile)
-                } else {
-                    // Fallback to dex2jar if pre-compiled classes not found
-                    print("  Pre-compiled classes not found, using dex2jar\n")
-                    dex2jar(apk, jarFile, apk.name)
-                }
-            }
-    }
-
-    /**
-     * Extract flavor name from APK filename.
-     * e.g., "ireader-en-freewebnovel-v2.12.apk" -> "enFreewebnovel"
-     */
-    private fun extractFlavorFromApkName(apkName: String): String {
-        // Format: ireader-{lang}-{name}-v{version}.apk
-        val parts = apkName.removePrefix("ireader-").removeSuffix(".apk").split("-")
-        if (parts.size >= 2) {
-            val lang = parts[0]
-            val name = parts.subList(1, parts.size - 1).joinToString("") {
-                it.replaceFirstChar { c -> c.uppercase() }
-            }.replaceFirstChar { it.lowercase() }
-            return "$lang${name.replaceFirstChar { it.uppercase() }}"
-        }
-        return apkName.removeSuffix(".apk")
-    }
-
-    /**
-     * Create a JAR file from a directory of compiled .class files.
-     */
-    private fun createJarFromClasses(classesDir: File, jarFile: File) {
-        java.util.jar.JarOutputStream(jarFile.outputStream()).use { jos ->
-            classesDir.walkTopDown()
-                .filter { it.isFile && it.extension == "class" }
-                .forEach { classFile ->
-                    val entryName = classFile.relativeTo(classesDir).path.replace("\\", "/")
-                    jos.putNextEntry(java.util.jar.JarEntry(entryName))
-                    classFile.inputStream().use { it.copyTo(jos) }
-                    jos.closeEntry()
-                }
-        }
-    }
-
-    private fun isValidZipFile(file: File): Boolean {
-        return try {
-            ZipFile(file).use { zip ->
-                zip.entries().hasMoreElements()
-            }
-            true
-        } catch (e: Exception) {
-            false
-        }
-    }
-
-
-    private fun getAapt2Path(): String {
-        val androidProject = project.subprojects.first { it.hasProperty("android") }
-        val androidExtension = androidProject.properties["android"] as BaseExtension
-        val dslServices = BaseExtension::class.java.getDeclaredField("dslServices").apply {
-            isAccessible = true
-        }.get(androidExtension) as DslServices
-
-        @Suppress("deprecation")
-        val buildToolInfo =
-            dslServices.versionedSdkLoaderService.versionedSdkLoader.get().buildToolInfoProvider.get()
-        return buildToolInfo.getPath(BuildToolInfo.PathId.AAPT2)
-    }
-
     companion object {
         val PACKAGE =
             Regex("^package: name='([^']+)' versionCode='([0-9]*)' versionName='([^']*)'.*$")
@@ -495,107 +358,15 @@ open class RepoTask : DefaultTask() {
         val APPLICATION_ICON = Regex("^application-icon-\\d+:'([^']*)'$")
         val RESOURCE_ICON = Regex("\\(xxxhdpi\\) \\(file\\) (res/[A-Z]*.png) type=PNG")
 
-        @Suppress("NewApi")
-        fun dex2jar(dexFile: File, jarFile: File, fileNameWithoutType: String) {
-            // adopted from com.googlecode.dex2jar.tools.Dex2jarCmd.doCommandLine
-            // source at: https://github.com/DexPatcher/dex2jar/tree/v2.1-20190905-lanchon/dex-tools/src/main/java/com/googlecode/dex2jar/tools/Dex2jarCmd.java
-            try {
-                val jarFilePath = jarFile.toPath()
-                // Read file bytes instead of using InputStream - MultiDexFileReader needs random access
-                // to read the ZIP structure and find DEX files inside APKs
-                val fileBytes = java.nio.file.Files.readAllBytes(dexFile.toPath())
-                val reader = MultiDexFileReader.open(fileBytes)
-                val handler = BaksmaliBaseDexExceptionHandler()
-                Dex2jar
-                    .from(reader)
-                    .withExceptionHandler(handler)
-                    .reUseReg(false)
-                    .topoLogicalSort()
-                    .skipDebug(true)
-                    .optimizeSynchronized(false)
-                    .printIR(false)
-                    .noCode(false)
-                    .skipExceptions(false)
-                    .dontSanitizeNames(true)
-                    .to(jarFilePath)
-
-                // Post-process: Fix stackmap frames by stripping them and downgrading to Java 6
-                // Java 6 classes don't require stackmap frames, so the JVM uses type inference
-                fixStackmapFrames(jarFile)
-            } catch (e: Exception) {
-                print(e)
-            }
-        }
-
-        /**
-         * Fix stackmap frames in a JAR by stripping StackMapTable attributes and
-         * downgrading class version to Java 6 (50). This avoids VerifyError from
-         * invalid stackmap frames produced by dex2jar for Kotlin coroutines.
-         */
-        private fun fixStackmapFrames(jarFile: File) {
-            val jarPath = jarFile.toPath()
-            FileSystems.newFileSystem(jarPath, null as ClassLoader?)?.use { fs ->
-                Files.walk(fs.getPath("/"))
-                    .filter { it.toString().endsWith(".class") }
-                    .forEach { classPath ->
-                        try {
-                            val bytes = Files.readAllBytes(classPath)
-                            if (bytes.size >= 4) {
-                                val fixed = stripFramesAndDowngrade(bytes)
-                                Files.write(classPath, fixed,
-                                    StandardOpenOption.CREATE,
-                                    StandardOpenOption.TRUNCATE_EXISTING)
-                            }
-                        } catch (e: Exception) {
-                            // Skip files that can't be processed
-                        }
-                    }
-            }
-        }
-
-        /**
-         * Strip StackMapTable frames and downgrade class to Java 6.
-         */
-        private fun stripFramesAndDowngrade(classBytes: ByteArray): ByteArray {
-            val cr = ClassReader(classBytes)
-            val cw = ClassWriter(0)
-
-            cr.accept(object : ClassVisitor(Opcodes.ASM9, cw) {
-                override fun visit(
-                    version: Int,
-                    access: Int,
-                    name: String?,
-                    signature: String?,
-                    superName: String?,
-                    interfaces: Array<out String>?
-                ) {
-                    // Downgrade to Java 6 (V1_6 = 50) which doesn't require StackMapTable
-                    super.visit(Opcodes.V1_6, access, name, signature, superName, interfaces)
-                }
-
-                override fun visitMethod(
-                    access: Int,
-                    name: String?,
-                    descriptor: String?,
-                    signature: String?,
-                    exceptions: Array<out String>?
-                ): MethodVisitor {
-                    val mv = super.visitMethod(access, name, descriptor, signature, exceptions)
-                    return object : MethodVisitor(Opcodes.ASM9, mv) {
-                        override fun visitFrame(
-                            type: Int,
-                            numLocal: Int,
-                            local: Array<out Any>?,
-                            numStack: Int,
-                            stack: Array<out Any>?
-                        ) {
-                            // Skip all frame instructions - not needed for Java 6
-                        }
-                    }
-                }
-            }, ClassReader.SKIP_FRAMES)
-
-            return cw.toByteArray()
+        // The local deploy task can also be used with a standalone APK.
+        fun dex2jar(dexFile: File, jarFile: File) {
+            Dex2jar.from(MultiDexFileReader.open(dexFile.readBytes()))
+                .withExceptionHandler(BaksmaliBaseDexExceptionHandler())
+                .reUseReg(false)
+                .topoLogicalSort()
+                .skipDebug(true)
+                .computeFrames(true)
+                .to(jarFile.toPath())
         }
     }
 

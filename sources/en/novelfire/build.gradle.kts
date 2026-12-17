@@ -1,7 +1,7 @@
 listOf("en").map { lang ->
     Extension(
         name = "Novelfire",
-        versionCode = 22,
+        versionCode = 23,
         useChapterReader = true,
         libVersion = "2",
         lang = lang,

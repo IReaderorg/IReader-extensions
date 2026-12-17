@@ -54,6 +54,7 @@ data class Extension(
 
 private val packageRegex = Regex("[^\\w\\d.]")
 val Extension.versionName get() = "$libVersion.$versionCode"
+val Extension.artifactName get() = "ireader-$lang-${name.lowercase()}-v$versionName"
 
 data class DeepLink(
     val host: String,
