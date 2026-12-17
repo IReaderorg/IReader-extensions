@@ -1,8 +1,4 @@
-import com.android.build.gradle.internal.api.ApplicationVariantImpl
-import com.android.build.gradle.internal.api.BaseVariantImpl
-import com.android.build.gradle.internal.api.BaseVariantOutputImpl
-import com.android.builder.model.ProductFlavor
-import java.io.File
+import com.android.build.api.artifact.SingleArtifact
 
 /**
  * Extension Setup Plugin
@@ -15,47 +11,47 @@ import java.io.File
 
 plugins {
     id("com.android.application")
-    kotlin("android")
     kotlin("plugin.serialization")
     id("com.google.devtools.ksp")
 }
 
-val extensionList: List<Extension> by extra
+val extensionList = project.registeredExtensions
 val liveCheck = providers.gradleProperty("sourceSmoke").orNull == "true"
 
 android {
-    // Note: namespace is set per-flavor below to avoid provider conflicts
+    // Each product flavor declares its own application ID.
     namespace = "ireader.extension"
-    compileSdk = Config.compileSdk
+    compileSdk {
+        version = release(Config.compileSdk) { minorApiLevel = Config.compileSdkMinor }
+    }
     defaultConfig {
         minSdk = Config.minSdk
         targetSdk = Config.targetSdk
-        multiDexEnabled = false
     }
     sourceSets {
         named("main") {
             manifest.srcFile("$rootDir/extensions/AndroidManifest.xml")
-            java.srcDirs("main/src")
-            if (extensionList.any { it.useChapterReader }) java.srcDir("$rootDir/extensions/chapter/main")
+            kotlin.directories.add("main/src")
+            if (extensionList.any { it.useChapterReader }) kotlin.directories.add("$rootDir/extensions/chapter/main")
             // Include minimal icon from extensions/res (67 bytes)
-            res.srcDirs("main/res", "$rootDir/extensions/res")
-            resources.setSrcDirs(emptyList<Any>())
+            res.directories.addAll(listOf("main/res", "$rootDir/extensions/res"))
+            resources.directories.clear()
         }
         extensionList.forEach { extension ->
             val sourceDir = extension.sourceDir
             create(extension.flavor) {
-                java.srcDirs("${sourceDir}/src")
+                kotlin.directories.add("$sourceDir/src")
                 if (!extension.icon.isAssetType()) {
-                    res.srcDirs("${sourceDir}/res")
+                    res.directories.add("$sourceDir/res")
                 }
             }
         }
         // Tests already see their own variant's compiled KSP classes. Including
         // raw KSP directories here would redeclare IDs across flavors/build types.
         named("test") {
-            kotlin.srcDir("$rootDir/extensions/test")
-            if (extensionList.any { it.useChapterReader }) kotlin.srcDir("$rootDir/extensions/chapter/test")
-            if (liveCheck) kotlin.srcDir("$rootDir/extensions/live")
+            kotlin.directories.add("$rootDir/extensions/test")
+            if (extensionList.any { it.useChapterReader }) kotlin.directories.add("$rootDir/extensions/chapter/test")
+            if (liveCheck) kotlin.directories.add("$rootDir/extensions/live")
         }
     }
     flavorDimensions.add("default")
@@ -94,15 +90,6 @@ android {
     java {
         toolchain {
             languageVersion.set(JavaLanguageVersion.of(21))
-        }
-    }
-    applicationVariants.all {
-        this as ApplicationVariantImpl
-        val extension = currentExtension() ?: return@all
-        outputs.all {
-            this as BaseVariantOutputImpl
-            outputFileName = "${extension.artifactName}.apk"
-            processManifestForExtension(extension)
         }
     }
     packaging.resources.excludes += "ireadertests/**"
@@ -150,8 +137,6 @@ extensionList.forEach { extension ->
     }
 }
 
-tasks.register("deploy", DeployTask::class.java)
-
 // The same aggregate works for language flavors and multi-source families.
 // Never make a network request during an ordinary build or pull request.
 val sharedTests = file("src/test").isDirectory
@@ -174,53 +159,21 @@ if (liveCheck) {
     }
 }
 
-// Install extension APK to connected device via adb
-tasks.register("install") {
-    group = "install"
-    description = "Build and install the extension APK to connected Android device"
-    
-    // Find the correct assemble task for this extension's language
-    val assembleTask = tasks.findByName("assembleDebug") ?: tasks.findByName("assembleEnDebug")
-    if (assembleTask != null) {
-        dependsOn(assembleTask)
-    }
-    
-    val buildDirPath = layout.buildDirectory.dir("outputs/apk").get().asFile.absolutePath
-    
-    doLast {
-        val buildDir = File(buildDirPath)
-        val apkFile = buildDir.walkTopDown()
-            .filter { it.isFile && it.extension == "apk" && !it.name.contains("androidTest") }
-            .firstOrNull()
-        
-        if (apkFile == null) {
-            logger.error("No APK found in ${buildDir.absolutePath}")
-            return@doLast
-        }
-        
-        logger.lifecycle("Installing ${apkFile.name}...")
-        
-        val process = Runtime.getRuntime().exec(arrayOf("adb", "install", "-r", apkFile.absolutePath))
-        val output = process.inputStream.bufferedReader().readText()
-        val exitCode = process.waitFor()
-        
-        if (exitCode == 0 && output.contains("Success")) {
-            logger.lifecycle("Installed successfully: ${apkFile.name}")
+// Keep the old single-variant shortcuts. A family must name its flavor explicitly.
+for (action in listOf("deploy", "install")) {
+    tasks.register(action) {
+        group = "install"
+        val selected = extensionList.singleOrNull()
+        if (selected != null) {
+            dependsOn("$action${selected.flavor.replaceFirstChar { it.uppercase() }}Debug")
         } else {
-            logger.error("Install failed: $output")
+            val choices = extensionList.joinToString { "$action${it.flavor.replaceFirstChar { c -> c.uppercase() }}Debug" }
+            doLast { throw GradleException("Choose one variant from $choices") }
         }
     }
 }
 
-// Auto-install after every debug build so Android Studio's Run button just works
-tasks.configureEach {
-    if (name.startsWith("assemble") && name.endsWith("Debug")) {
-        finalizedBy("install")
-    }
-}
-
-// Build one JVM artifact from the same Kotlin compilation as each selected APK.
-// A project-wide JAR would contain duplicate tachiyomix.extension.Extension classes.
+// Build a separate JVM artifact for each APK. Only realize the variants requested by the caller.
 val buildType = if (gradle.startParameter.taskNames.any { it.endsWith("Debug") } &&
     gradle.startParameter.taskNames.none { it.endsWith("Release") }) "debug" else "release"
 val desktopJars = tasks.register("extensionJar") {
@@ -228,27 +181,41 @@ val desktopJars = tasks.register("extensionJar") {
     description = "Package each extension as a separate desktop JAR"
 }
 val repository = rootProject.tasks.named<RepoTask>("repo")
-val aapt = androidComponents.sdkComponents.aapt2.flatMap { it.executable }
-repository.configure { aapt2Executable.convention(aapt) }
+val deploymentDir = providers.gradleProperty("extensionDir").orNull?.let { rootProject.file(it) }
 extensionList.forEach { extension ->
-    val variant = extension.flavor + buildType.replaceFirstChar { it.uppercase() }
-    val suffix = variant.replaceFirstChar { it.uppercase() }
     val baseName = extension.artifactName
-    val apk = layout.buildDirectory.file("outputs/apk/${extension.flavor}/$buildType/$baseName.apk")
-    val desktopJar = tasks.register<Jar>("package${suffix}Desktop") {
-        archiveFileName.set("$baseName.jar")
-        destinationDirectory.set(layout.buildDirectory.dir("outputs/desktop/$variant"))
-        val compile = tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compile${suffix}Kotlin")
-        from(compile.flatMap { it.destinationDirectory })
-        isPreserveFileTimestamps = false
-        isReproducibleFileOrder = true
-    }
-    desktopJars.configure { dependsOn(desktopJar) }
-    val assemblePath = "$path:assemble$suffix"
-    repository.configure {
-        dependsOn(assemblePath, desktopJar)
-        apkFiles.from(apk)
-        jarFiles.from(desktopJar.flatMap { it.archiveFile })
+    for (type in listOf("debug", "release")) {
+        val variant = extension.flavor + type.replaceFirstChar { it.uppercase() }
+        val suffix = variant.replaceFirstChar { it.uppercase() }
+        val apkFile = layout.buildDirectory.file("outputs/apk/${extension.flavor}/$type/$baseName.apk")
+        val desktopJar = tasks.register<Jar>("package${suffix}Desktop") {
+            archiveFileName.set("$baseName.jar")
+            destinationDirectory.set(layout.buildDirectory.dir("outputs/desktop/$variant"))
+            val compile = tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compile${suffix}Kotlin")
+            from(compile.flatMap { it.destinationDirectory })
+            isPreserveFileTimestamps = false
+            isReproducibleFileOrder = true
+        }
+        val assemblePath = "$path:assemble$suffix"
+        if (type == "debug") {
+            tasks.register<DeployTask>("deploy$suffix") {
+                group = "install"
+                description = "Deploy ${extension.name} to IReader Desktop"
+                dependsOn(assemblePath)
+                apk.set(apkFile)
+                jar.set(desktopJar.flatMap { it.archiveFile })
+                packageName.set(extension.applicationId)
+                deploymentDir?.let { extensionDir.set(it) }
+            }
+        }
+        if (type == buildType) {
+            desktopJars.configure { dependsOn(desktopJar) }
+            repository.configure {
+                dependsOn(assemblePath, desktopJar)
+                apkFiles.from(apkFile)
+                jarFiles.from(desktopJar.flatMap { it.archiveFile })
+            }
+        }
     }
 }
 
@@ -330,9 +297,19 @@ ksp {
     }
 }
 
-fun BaseVariantImpl.currentExtension(): Extension? {
-    val flavor = (productFlavors as List<ProductFlavor>).first()
-    return extensionList.firstOrNull { it.flavor == flavor.name }
+androidComponents.onVariants { variant ->
+    val flavor = variant.productFlavors.single().second
+    val extension = extensionList.single { it.flavor == flavor }
+    variant.outputs.forEach { it.outputFileName.set("${extension.artifactName}.apk") }
+    if (extension.deepLinks.isNotEmpty()) {
+        val suffix = variant.name.replaceFirstChar { it.uppercase() }
+        val transform = tasks.register<AddDeepLinks>("add${suffix}DeepLinks") {
+            links.set(extension.deepLinks)
+        }
+        variant.artifacts.use(transform)
+            .wiredWithFiles(AddDeepLinks::inputManifest, AddDeepLinks::outputManifest)
+            .toTransform(SingleArtifact.MERGED_MANIFEST)
+    }
 }
 
 

@@ -9,12 +9,11 @@
 
 plugins {
   id("com.android.library")
-  kotlin("android")
 }
 
 android {
-namespace = "tachiyomix.defaultres"
-  compileSdk = Config.compileSdk
+  namespace = "tachiyomix.defaultres"
+  compileSdk { version = release(Config.compileSdk) { minorApiLevel = Config.compileSdkMinor } }
 
   defaultConfig {
     minSdk = Config.minSdk
@@ -23,11 +22,26 @@ namespace = "tachiyomix.defaultres"
   sourceSets {
     named("main") {
       manifest.srcFile("AndroidManifest.xml")
-      res.setSrcDirs(listOf("res"))
+      res.directories.clear()
+      res.directories.add("res")
     }
   }
 }
 
 dependencies {
   compileOnly(libs.stdlib)
+}
+
+// Resolve AGP's tool inside the Android project that owns its configuration.
+// The root repository task consumes a file without resolving a sibling configuration.
+val aapt = androidComponents.sdkComponents.aapt2.flatMap { it.executable }
+val toolsDir = layout.buildDirectory.dir("repo-tools")
+val prepareAapt = tasks.register<Sync>("prepareRepoAapt") {
+  from(aapt)
+  into(toolsDir)
+}
+val binary = if (File.separatorChar == '\\') "aapt2.exe" else "aapt2"
+rootProject.tasks.named<RepoTask>("repo") {
+  dependsOn(prepareAapt)
+  aapt2Executable.set(toolsDir.map { it.file(binary) })
 }

@@ -61,9 +61,8 @@ rootProject.subprojects.filter {
     it.path.startsWith(":extensions:individual:") || it.path.startsWith(":extensions:multisrc:")
 }.forEach { module ->
     module.pluginManager.withPlugin("extension-setup") {
-        val extensionList: List<Extension> by module.extra
         val key = module.projectDir.relativeTo(rootProject.file("sources")).invariantSeparatorsPath
-        val entries = extensionList.associate { ext ->
+        val entries = module.registeredExtensions.associate { ext ->
             "$key/${ext.flavor}" to listOf(ext.name, ext.lang, ext.sourceDir, ext.versionName).joinToString("\t")
         }
         sourceTargets.configure { properties(entries) }
@@ -72,16 +71,7 @@ rootProject.subprojects.filter {
 tasks.processResources { from(sourceTargets) }
 
 
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
-}
-
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
+kotlin { jvmToolchain(21) }
 
 // Print server info when running
 tasks.named<JavaExec>("run") {

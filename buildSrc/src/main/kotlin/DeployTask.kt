@@ -1,80 +1,54 @@
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
+/** An explicit developer action. Never run this as a side effect of an ordinary build. */
+abstract class DeployTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val apk: RegularFileProperty
 
-open class DeployTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val jar: RegularFileProperty
 
-init {
-    val deployTask = this
-    val buildTask = project.tasks.findByName("assembleDebug")
-    deployTask.dependsOn(buildTask)
+    @get:Input
+    abstract val packageName: Property<String>
 
-}
+    // This is an existing application directory. Never let Gradle clean or cache it.
+    @get:Internal
+    abstract val extensionDir: DirectoryProperty
+
     @TaskAction
     fun deploy() {
-        val outputs = File(project.buildDir,"/outputs/apk/")
-        var language = ""
-        val apkFile = outputs.listFiles()
-            ?.firstOrNull {
-                language = it.name
-                it.nameWithoutExtension.length == 2
-            }
-            ?.let { File(it, "/debug/") }
-            ?.listFiles()
-            .orEmpty()
-            .first() { it.extension == "apk" }
-        val ireaderDir = File(getCacheDir(),"/Extensions/")
-        if (!ireaderDir.exists()) {
-            throw java.lang.Exception("IReader Desktop is not installed.")
-        }
-        if (language.isBlank()) {
-            throw java.lang.Exception("Language is not found.")
-        }
-        val apkName = apkFile.nameWithoutExtension.substringAfter(language.plus("-")).substringBefore("-v")
-        val nameDir = "ireader.$apkName.$language"
-        val destinationDir = File(ireaderDir,nameDir)
-        if (!destinationDir.exists()) {
-            destinationDir.mkdirs()
-        }
-        val destApk = File(destinationDir,nameDir.plus(".apk"))
-        val destJar = File(destinationDir,nameDir.plus(".jar"))
-        if (!destApk.exists()) {
-            destApk.createNewFile()
-        }
-        if (!destJar.exists()) {
-            destApk.createNewFile()
-        }
-        apkFile.copyRecursively(destApk,overwrite = true)
-        RepoTask.dex2jar(destApk, destJar)
-    }
-}
-enum class OperatingSystem {
-    Android, IOS, Windows, Linux, MacOS, Unknown
-}
-
-private val currentOperatingSystem: OperatingSystem
-    get() {
-        val operSys = java.lang.System.getProperty("os.name").toLowerCase()
-        return if (operSys.contains("win")) {
-            OperatingSystem.Windows
-        } else if (operSys.contains("nix") || operSys.contains("nux") ||
-            operSys.contains("aix")
-        ) {
-            OperatingSystem.Linux
-        } else if (operSys.contains("mac")) {
-            OperatingSystem.MacOS
-        } else {
-            OperatingSystem.Unknown
-        }
+        val root = extensionDir.orNull?.asFile ?: desktopExtensions()
+        check(root.isDirectory) { "Open IReader Desktop first or choose an existing -PextensionDir directory." }
+        val pkg = packageName.get()
+        val folder = root.resolve(pkg).toPath()
+        Files.createDirectories(folder)
+        Files.copy(apk.get().asFile.toPath(), folder.resolve("$pkg.apk"), REPLACE_EXISTING)
+        Files.copy(jar.get().asFile.toPath(), folder.resolve("$pkg.jar"), REPLACE_EXISTING)
+        logger.lifecycle("Deployed $pkg to $folder")
     }
 
-private fun getCacheDir(): File  {
-    val ApplicationName = "IReader"
-    return when (currentOperatingSystem) {
-        OperatingSystem.Windows -> File(System.getenv("AppData"), "$ApplicationName/cache/")
-        OperatingSystem.Linux -> File(System.getProperty("user.home"), ".cache/$ApplicationName/")
-        OperatingSystem.MacOS -> File(System.getProperty("user.home"), "Library/Caches/$ApplicationName/")
-        else -> throw IllegalStateException("Unsupported operating system")
+    private fun desktopExtensions(): File {
+        val os = System.getProperty("os.name").lowercase()
+        val home = File(System.getProperty("user.home"))
+        return when {
+            os.startsWith("windows") -> File(checkNotNull(System.getenv("APPDATA")), "IReader/cache/Extensions")
+            "mac" in os || "darwin" in os -> home.resolve("Library/Caches/IReader/Extensions")
+            "linux" in os || "nix" in os || "aix" in os -> home.resolve(".cache/IReader/Extensions")
+            else -> error("Specify the IReader Desktop -PextensionDir directory.")
+        }
     }
 }
